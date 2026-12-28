@@ -41,6 +41,7 @@ summary{list-style:none;cursor:pointer;padding:12px 0;min-height:44px}
 summary::-webkit-details-marker{display:none}
 .pl{display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
 .pl .sl{width:36px;color:var(--muted)}.pl .nm{flex:1;min-width:0}.pl .st{width:74px;text-align:right}.pl .pt{width:48px;text-align:right;font-weight:700}
+select{font:inherit;max-width:100%;min-height:36px;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:0 6px}
 table.bx{width:100%;border-collapse:collapse;font-size:13px}table.bx th{font-size:11px;font-weight:600;color:var(--muted);text-align:right;padding:4px 0 4px 8px}table.bx td{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);white-space:nowrap}table.bx th:first-child,table.bx td:first-child{text-align:left;padding-left:0;white-space:normal}
 .tv{font-weight:700;border:1px solid var(--line);border-radius:3px;padding:0 5px}
 form{display:flex;gap:8px;flex-wrap:wrap}
@@ -155,6 +156,12 @@ function findX(sp, game, start) {
 }
 const jersey = (c, nm) => { const p = (c.pm || {})[nm]; const r = p && JER[c.sport + ":" + p.team]; const v = r && r[normName(nm)]; return v ? "#" + v : ""; };
 
+// ---- which contest's ownership a box score shows: the flagship by default, any contest on the slate by choice
+let BOXSRC = {}, LASTR = null;
+async function needC(c) { if (c._c) return; try { const d = await get("c/" + c.id + ".json"); Object.assign(c, { own: d.own, pay: d.pay, sal: d.sal, pm: d.pm, gc: d.gc, sw: d.sw, ties: d.ties, _c: 1 }); } catch (e) { c._c = 0; } }
+const slateOf = (c) => META.contests.filter((x) => x && !x.dead && x.sport === c.sport && x.slate === c.slate);
+function flagship(c) { const L = slateOf(c).filter((x) => x.gt !== "showdown"); const f = L.filter((x) => x.group === "flagship"), pick = (a) => a.slice().sort((x, y) => (y.size || 0) - (x.size || 0))[0]; return pick(f) || pick(L.filter((x) => x.main)) || pick(L) || c; }
+
 async function load(user, quiet) {
   if (BUSY) return; BUSY = true;
   try {
@@ -166,11 +173,13 @@ async function load(user, quiet) {
     const ids = Object.keys(byC); GAMES = {};
     await Promise.all(ids.map(async (ci) => {
       const c = M.contests[ci];
-      try { const d = await get("c/" + c.id + ".json"); Object.assign(c, { own: d.own, pay: d.pay, sal: d.sal, pm: d.pm, gc: d.gc, sw: d.sw, ties: d.ties }); } catch (e) {}
+      await needC(c);
       try { const s = await get("s/" + c.id + ".json"); if (s && s.g) c.dg = String(s.g); } catch (e) {}
     }));
     const dgs = [...new Set(ids.map((ci) => M.contests[ci].dg).filter(Boolean))];
     await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
+    try { const want = {}; ids.forEach((ci) => { const f = flagship(M.contests[ci]); want[f.id] = f; }); Object.keys(BOXSRC).forEach((k) => { const x = M.contests.find((z) => z && z.id === BOXSRC[k] && !z.dead); if (x) want[x.id] = x; });
+      await Promise.all(Object.values(want).map(needC)); } catch (e) {}
     try { const sports = [...new Set(ids.map((ci) => M.contests[ci].sport))], tm = {};
       ids.forEach((ci) => { const c = M.contests[ci]; byC[ci].forEach((e) => e[5].forEach((t) => { const k = tok(t), p = (c.pm || {})[k.nm]; if (p && p.team && p.game) tm[c.sport + ":" + p.team] = { sp: c.sport, team: p.team.toUpperCase(), game: p.game, away: p.game.split(" @ ")[0].toUpperCase() === p.team.toUpperCase() }; })); });
       await Promise.race([extras(sports, Object.values(tm)), new Promise((r) => setTimeout(r, 6000))]); } catch (e) {}
@@ -188,6 +197,7 @@ function stamp() {
 }
 
 function render(shown, byC) {
+  LASTR = [shown, byC];
   const ids = Object.keys(byC);
   $("who").innerHTML = '<div class="top"><div><span style="font-weight:600">' + esc(shown) + '</span> <span class="m">· ' + ids.reduce((a, i) => a + byC[i].length, 0) + " lineups in " + ids.length + ' contests</span></div><button class="link" id="chg" type="button">Change</button></div>';
   $("chg").onclick = () => { try { localStorage.removeItem("gtSweatUser"); } catch (e) {} USER = ""; ask(); };
@@ -232,12 +242,15 @@ function render(shown, byC) {
   // ---- your share of lineups holding each player
   const ex = {}; rows.forEach((r) => r.es.forEach((e) => { const seen = {}; e[5].forEach((t) => { const k = tok(t); if (k.nm === "LOCKED" || seen[k.nm]) return; seen[k.nm] = 1; const o = ownOf(r.c, k); const z = ex[k.nm] = ex[k.nm] || { n: 0, f: 0, c: r.c, pts: null }; z.n++; if (o) { z.f += o[0]; z.pts = o[1]; } }); }));
   // ---- games, each opening to a fantasy box score: every player's points, price, field ownership and your share
-  const box = (g) => { const key = g.away + " @ " + g.home; let c = null; rows.forEach((r) => { if ((r.c.gc || []).some((z) => z.away === g.away && z.home === g.home) && (!c || (r.c.gt !== "showdown" && c.gt === "showdown") || ((r.c.gt === "showdown") === (c.gt === "showdown") && (r.c.size || 0) > (c.size || 0)))) c = r.c; });
-    if (!c) return "";
+  const box = (g, mine0) => { const key = g.away + " @ " + g.home, has = (x) => x && x.pm && Object.keys(x.pm).some((nm) => x.pm[nm].game === key);
+    const all = slateOf(mine0).sort((x, y) => (y.size || 0) - (x.size || 0)), chosen = all.find((x) => x.id === BOXSRC[mine0.sport + key]);
+    let c = chosen && chosen._c ? chosen : null; if (!c) { const f = flagship(mine0); c = has(f) ? f : mine0; }
+    const sel = all.length > 1 ? '<label class="m xs" style="display:block;padding:8px 0 4px">Ownership from <select data-box="' + esc(mine0.sport + key) + '">' + all.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === c.id ? " selected" : "") + ">" + esc(x.name) + " (" + (x.size || 0).toLocaleString() + ")</option>").join("") + "</select></label>" : "";
+    if (!has(c)) return sel + '<div class="m s" style="padding:8px 0">That contest has no players from this game.</div>';
     const pl = Object.keys(c.pm || {}).filter((nm) => c.pm[nm].game === key).map((nm) => { const o = ownOf(c, { sl: "FLEX", nm }), sal = (c.sal || {})[nm] || (c.sal || {})["FLEX " + nm]; return { nm, p: c.pm[nm], own: o ? o[0] : 0, pts: o && o[1] != null ? o[1] : null, sal, mine: ex[nm] ? 100 * ex[nm].n / n : 0 }; })
       .filter((x) => x.own > 0 || x.pts || x.mine > 0).sort((a, b) => (b.pts || 0) - (a.pts || 0) || b.own - a.own);
-    if (!pl.length) return '<div class="m s" style="padding:8px 0">No players from this game are showing yet.</div>';
-    return '<div style="overflow-x:auto"><table class="bx"><thead><tr><th>Player</th><th>Price</th><th>Pts</th><th>Field</th><th>You</th></tr></thead><tbody>' + pl.map((x) => '<tr><td><span style="font-weight:600">' + esc(x.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, x.nm), x.p.pos, x.p.team].filter(Boolean).map(esc).join(" · ") + "</span></td><td>" + (x.sal ? "$" + Number(x.sal).toLocaleString() : "") + '</td><td style="font-weight:700">' + (x.pts != null ? x.pts : "") + "</td><td>" + (+x.own).toFixed(0) + '%</td><td class="' + (x.mine > x.own + 0.5 ? "good" : x.mine > 0 ? "" : "m") + '">' + x.mine.toFixed(0) + "%</td></tr>").join("") + '</tbody></table></div><div class="m xs" style="padding:6px 0">Field ownership is from ' + esc(c.name) + ". You is your share of all " + n + " lineups.</div>"; };
+    if (!pl.length) return sel + '<div class="m s" style="padding:8px 0">No players from this game are showing yet.</div>';
+    return sel + '<div style="overflow-x:auto"><table class="bx"><thead><tr><th>Player</th><th>Price</th><th>Pts</th><th>Field</th><th>You</th></tr></thead><tbody>' + pl.map((x) => '<tr><td><span style="font-weight:600">' + esc(x.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, x.nm), x.p.pos, x.p.team].filter(Boolean).map(esc).join(" · ") + "</span></td><td>" + (x.sal ? "$" + Number(x.sal).toLocaleString() : "") + '</td><td style="font-weight:700">' + (x.pts != null ? x.pts : "") + "</td><td>" + (+x.own).toFixed(0) + '%</td><td class="' + (x.mine > x.own + 0.5 ? "good" : x.mine > 0 ? "" : "m") + '">' + x.mine.toFixed(0) + "%</td></tr>").join("") + '</tbody></table></div><div class="m xs" style="padding:6px 0">You is your share of all ' + n + " lineups.</div>"; };
   const gseen = {}, gl = [];
   rows.forEach((r) => (r.c.gc || []).forEach((g) => { const key = g.away + "@" + g.home; if (gseen[key]) return; gseen[key] = 1; const x = GAMES[key];
     let start = NaN; Object.keys(r.c.pm || {}).some((nm) => { const p = r.c.pm[nm]; if (p.game === g.away + " @ " + g.home && p.start) { start = Date.parse(p.start + "Z"); return true; } return false; });
@@ -245,7 +258,7 @@ function render(shown, byC) {
     const st = xx && xx.state ? xx.state : x ? x.state : clockState(start);
     const mid = st === "post" ? ["Final", "m"] : st === "in" ? [xx && xx.detail ? xx.detail : qClock(r.c.sport, x ? x.share : null), "lv"] : [isFinite(start) ? new Date(start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "To come", "m"];
     gl.push((st === "in" ? "0" : st === "pre" ? "1" : "2") + (isFinite(start) ? start : 0) + "|" + '<details class="gm"><summary><div class="r"><span style="font-weight:600">' + esc(g.away) + (sc && st !== "pre" ? " " + sc.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (sc && st !== "pre" ? " " + sc.home_pts : "") + "</span></div>" +
-      '<div class="r m xs"><span>' + (xx && xx.tv ? '<span class="tv" style="color:var(--text)">' + esc(xx.tv) + "</span>" : "") + "</span><span>" + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</span></div></summary>" + box(g) + "</details>"); }));
+      '<div class="r m xs"><span>' + (xx && xx.tv ? '<span class="tv" style="color:var(--text)">' + esc(xx.tv) + "</span>" : "") + "</span><span>" + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</span></div></summary>" + box(g, r.c) + "</details>"); }));
   const games = gl.length ? '<div class="c" style="padding-bottom:6px"><div class="r" style="margin-bottom:8px"><div class="k">Games</div><span class="m xs">tap a game for its fantasy box score</span></div>' + gl.sort().map((x) => x.slice(x.indexOf("|") + 1)).join("") + "</div>" : "";
 
   // ---- contests
@@ -279,6 +292,7 @@ function render(shown, byC) {
   if (open.length) { document.querySelectorAll("#out details").forEach((d, i) => { if (i < open.length) d.open = open[i]; }); window.scrollTo(0, y); }
 }
 
+document.addEventListener("change", async (ev) => { const t = ev.target; if (!t || !t.dataset || !t.dataset.box || !LASTR) return; BOXSRC[t.dataset.box] = t.value; const c = META.contests.find((x) => x && x.id === t.value); if (c) await needC(c); render(LASTR[0], LASTR[1]); });
 function ask() {
   $("who").innerHTML = "";
   $("out").innerHTML = '<div class="c" style="max-width:520px"><div class="k">Your sweat</div><p style="font-size:16px;margin:8px 0 12px">Type your DraftKings username to see how your lineups are doing right now.</p><form id="f"><label for="u" class="m xs" style="flex-basis:100%">DraftKings username</label><input id="u" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">Show my sweat</button></form></div>';
