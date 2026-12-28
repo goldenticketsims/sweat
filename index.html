@@ -51,22 +51,27 @@ button.link{background:none;border:0;color:var(--gold);min-height:44px;padding:0
 .note{border:1px solid var(--line);border-radius:6px;padding:10px 14px}
 .lay{display:flex;flex-direction:column;gap:14px}
 .duo{display:flex;flex-direction:column;gap:14px}
+.sec{border-top:3px solid var(--gold)}
+.ttl{font-size:13px;color:var(--gold)}
+.jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;overflow-x:auto;background:var(--ground);padding:8px 0;margin:-4px 0 10px;border-bottom:1px solid var(--line)}
+.jump a{flex:none;font-size:13px;font-weight:600;color:var(--text);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:6px 10px;min-height:32px}
+.jump a:hover{border-color:var(--gold);color:var(--gold)}
+.c{scroll-margin-top:60px}
 @media (min-width:1000px){
-body{font-size:17px}
-.wrap{max-width:1500px;padding:22px 28px;gap:20px}
-.lay{gap:20px}
-.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:stretch}
-.logo{height:46px;width:288px}
-.c{padding:24px 28px}
-.k{font-size:13px}.s{font-size:16px}.xs{font-size:14px}.chip{font-size:14px;padding:5px 10px}
-.big{font-size:84px}
-.tile{padding:14px 16px}.tile b{font-size:28px}
-summary{padding:16px 0}
-table.bx{font-size:16px}table.bx th{font-size:13px;padding:6px 0 6px 16px}table.bx td{padding:9px 0 9px 16px}
-.pl{font-size:16px;padding:10px 0;gap:14px}.pl .sl{width:64px}.pl .st{width:120px}.pl .pt{width:70px;font-size:18px}
-.bar{height:26px}
-.vf{columns:2;column-gap:56px}.vf table,.vf .tiles{break-inside:avoid}.vf .k{break-after:avoid}
-.lus{columns:2;column-gap:56px}.lus details{break-inside:avoid}
+body{font-size:15px}
+.wrap{max-width:1360px;padding:20px 28px;gap:18px}
+.lay{gap:22px}
+.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:stretch}
+.logo{height:40px;width:250px}
+.c{padding:20px 24px}
+.ttl{font-size:15px}
+.s{font-size:14px}.xs{font-size:13px}.chip{font-size:13px}
+.big{font-size:64px}
+.tile b{font-size:24px}
+table.bx{font-size:14.5px}table.bx th{font-size:12px;padding:5px 0 5px 14px}table.bx td{padding:7px 0 7px 14px}
+.pl{font-size:14.5px;padding:8px 0;gap:12px}.pl .sl{width:56px}.pl .st{width:110px}.pl .pt{width:60px;font-size:16px}
+.vf{columns:2;column-gap:48px}.vf table,.vf .tiles{break-inside:avoid}.vf .k{break-after:avoid}
+.lus{columns:2;column-gap:48px}.lus details{break-inside:avoid}
 }
 </style>
 </head>
@@ -176,7 +181,7 @@ function findX(sp, game, start) {
 const jersey = (c, nm) => { const p = (c.pm || {})[nm]; const r = p && JER[c.sport + ":" + p.team]; const v = r && r[normName(nm)]; return v ? "#" + v : ""; };
 
 // ---- which contest's ownership a box score shows: the flagship by default, any contest on the slate by choice
-let BOXSRC = {}, LASTR = null;
+let BOXSRC = {}, LASTR = null, OPENED = null;
 async function needC(c) { if (c._c) return; try { const d = await get("c/" + c.id + ".json"); Object.assign(c, { own: d.own, pay: d.pay, sal: d.sal, pm: d.pm, gc: d.gc, sw: d.sw, ties: d.ties, _c: 1 }); } catch (e) { c._c = 0; } }
 const slateOf = (c) => META.contests.filter((x) => x && !x.dead && x.sport === c.sport && x.slate === c.slate);
 function flagship(c) { const L = slateOf(c).filter((x) => x.gt !== "showdown"); const f = L.filter((x) => x.group === "flagship"), pick = (a) => a.slice().sort((x, y) => (y.size || 0) - (x.size || 0))[0]; return pick(f) || pick(L.filter((x) => x.main)) || pick(L) || c; }
@@ -219,7 +224,7 @@ function render(shown, byC) {
   LASTR = [shown, byC];
   const ids = Object.keys(byC);
   $("who").innerHTML = '<div class="top"><div><span style="font-weight:600">' + esc(shown) + '</span> <span class="m">· ' + ids.reduce((a, i) => a + byC[i].length, 0) + " lineups in " + ids.length + ' contests</span></div><button class="link" id="chg" type="button">Change</button></div>';
-  $("chg").onclick = () => { try { localStorage.removeItem("gtSweatUser"); } catch (e) {} USER = ""; ask(); };
+  $("chg").onclick = () => { try { localStorage.removeItem("gtSweatUser"); } catch (e) {} USER = ""; OPENED = null; ask(); };
   if (!ids.length) { $("out").innerHTML = '<div class="c">No live contests found for <b>' + esc(shown) + "</b>. Check the spelling of your DraftKings username. Contests show up here a few minutes after they lock.</div>"; return; }
   $("who").insertAdjacentHTML("beforeend", '<div class="m xs">Contests appear a few minutes after lock. A very large contest can take longer to show.</div>');
 
@@ -235,7 +240,7 @@ function render(shown, byC) {
     return { c, es, cash: cc, tix: ct, tixN: ctn, im };
   });
   const back = cash + tix, net = back - fees, allFinal = rows.every((r) => r.c.fin);
-  const hero = '<div class="c" style="border-color:' + (net >= 0 ? "var(--good)" : "var(--line)") + '"><div class="k">' + (allFinal ? "Final result" : "If it ended right now") + '</div>' +
+  const hero = '<div class="c hero" id="s-today" style="border-color:' + (net >= 0 ? "var(--good)" : "var(--line)") + '"><div class="k ttl">' + (allFinal ? "Final result" : "If it ended right now") + '</div>' +
     '<p class="big ' + (net >= 0 ? "good" : "bad") + '" style="margin-top:10px">' + signed(net) + "</p>" +
     '<div style="font-size:16px;font-weight:600;margin-top:6px">' + (net >= 0 ? "You are up" : "You are down") + (allFinal ? "" : " as it stands") + "</div>" +
     '<div class="m">' + money(back) + " back on " + money(fees) + " in play" + (tix > 0 ? ", counting " + money(tix) + " of tickets at face value, with ties split" : "") + (feeUnknown ? ". Entry fee not known for " + feeUnknown + " lineup" + (feeUnknown > 1 ? "s" : "") : "") + ".</div>" +
@@ -254,7 +259,7 @@ function render(shown, byC) {
       '<div style="font-size:16px;font-weight:600">' + esc(nm) + '</div><div class="m s">' + [jersey(c, nm), p.pos, p.team, sal ? "$" + Number(sal).toLocaleString() : ""].filter(Boolean).map(esc).join(" · ") + "</div>" +
       '<div class="m s">' + (o ? o[1] + " points so far. " : "") + (st[0] ? st[0] + ". " : "") + "In " + (held[nm] || 0) + " of your " + n + " lineups" + (o ? ", field " + o[0] + "%" : "") + ".</div></div>"; };
   const forL = live.filter((x) => sw[x] > 0).sort((a, b) => sw[b] - sw[a]).slice(0, 4), agL = live.filter((x) => sw[x] < 0).sort((a, b) => sw[a] - sw[b]).slice(0, 3);
-  const need = '<div class="c" style="padding-bottom:4px"><div class="k">What you need</div><div class="m s" style="margin:2px 0 10px">What 5 more points from a player is worth to you, at the current standings. A guide, not a prediction.</div>' +
+  const need = '<div class="c sec" id="s-need" style="padding-bottom:4px"><div class="k ttl">What you need</div><div class="m s" style="margin:2px 0 10px">What 5 more points from a player is worth to you, at the current standings. A guide, not a prediction.</div>' +
     (forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
     (hidden ? '<div class="row m s">' + hidden + " of your player spots are still hidden. DraftKings shows a player once his game starts.</div>" : "") + "</div>";
 
@@ -276,9 +281,9 @@ function render(shown, byC) {
     const xx = findX(r.c.sport, g.away + " @ " + g.home, start), sc = xx && xx.state !== "pre" ? xx : x;
     const st = xx && xx.state ? xx.state : x ? x.state : clockState(start);
     const mid = st === "post" ? ["Final", "m"] : st === "in" ? [xx && xx.detail ? xx.detail : qClock(r.c.sport, x ? x.share : null), "lv"] : [isFinite(start) ? new Date(start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "To come", "m"];
-    gl.push((st === "in" ? "0" : st === "pre" ? "1" : "2") + (isFinite(start) ? start : 0) + "|" + '<details class="gm"><summary><div class="r"><span style="font-weight:600">' + esc(g.away) + (sc && st !== "pre" ? " " + sc.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (sc && st !== "pre" ? " " + sc.home_pts : "") + "</span></div>" +
+    gl.push((st === "in" ? "0" : st === "pre" ? "1" : "2") + (isFinite(start) ? start : 0) + "|" + '<details class="gm" data-k="g:' + esc(g.away + "@" + g.home) + '"><summary><div class="r"><span style="font-weight:600">' + esc(g.away) + (sc && st !== "pre" ? " " + sc.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (sc && st !== "pre" ? " " + sc.home_pts : "") + "</span></div>" +
       '<div class="r m xs"><span>' + (xx && xx.tv ? '<span class="tv" style="color:var(--text)">' + esc(xx.tv) + "</span>" : "") + "</span><span>" + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</span></div></summary>" + box(g, r.c) + "</details>"); }));
-  const games = gl.length ? '<div class="c" style="padding-bottom:6px"><div class="r" style="margin-bottom:8px"><div class="k">Games</div><span class="m xs">tap a game for its fantasy box score</span></div>' + gl.sort().map((x) => x.slice(x.indexOf("|") + 1)).join("") + "</div>" : "";
+  const games = gl.length ? '<div class="c sec" id="s-games" style="padding-bottom:6px"><div class="r" style="margin-bottom:8px"><div class="k ttl">Games</div><span class="m xs">tap a game for its fantasy box score</span></div>' + gl.sort().map((x) => x.slice(x.indexOf("|") + 1)).join("") + "</div>" : "";
 
   // ---- you against one contest's field: exposure overs and unders, captain and flex, team, position, price
   const vsField = (c, es) => { const N = es.length, mine = {}, cpt = {}, team = {}, pos = {}, fteam = {}, fpos = {}; let salSum = 0, salN = 0, ownSum = 0, ownN = 0, hid = 0;
@@ -321,12 +326,12 @@ function render(shown, byC) {
   rows.sort((a, b) => (b.cash + b.tix) - (a.cash + a.tix) || b.es.length - a.es.length);
   const cl = rows.map((r) => { const c = r.c, L = c.lines || {}, N = L.n || c.size || r.es.length, best = r.es[0], paid = L.paid || 0, gap = L.cash_pts != null ? best[2] - L.cash_pts : null, lineP = N ? Math.min(100, 100 * paid / N) : 0, dotP = N > 1 ? Math.min(100, 100 * (best[1] - 1) / (N - 1)) : 0;
     const first = (c.pay || [])[0], firstW = first ? (first[2] > 0 ? money(first[2]) : "") + (first[3] > 0 || first[4] ? (first[2] > 0 ? " + " : "") + "a ticket" + (first[3] ? " (" + money(first[3]) + ")" : "") : "") : "";
-    return '<details class="ct"><summary><div class="r"><span style="font-size:15px;font-weight:600">' + esc(c.name) + '</span><span style="font-weight:700;white-space:nowrap" class="' + (r.cash + r.tix > 0 ? "good" : "m") + '">' + (r.tix > 0 ? (r.cash ? money(r.cash) + " + " : "") + money(r.tix) + " in tickets" : money(r.cash)) + "</span></div>" +
+    return '<details class="ct" data-k="c:' + c.id + '"><summary><div class="r"><span style="font-size:15px;font-weight:600">' + esc(c.name) + '</span><span style="font-weight:700;white-space:nowrap" class="' + (r.cash + r.tix > 0 ? "good" : "m") + '">' + (r.tix > 0 ? (r.cash ? money(r.cash) + " + " : "") + money(r.tix) + " in tickets" : money(r.cash)) + "</span></div>" +
       '<div class="m s">' + (SPORT[c.sport] || "") + " · " + r.es.length + " lineup" + (r.es.length > 1 ? "s" : "") + (c.fee != null ? " · " + money(c.fee * r.es.length) + " in" : "") + (c.fin ? " · final" : "") + "</div>" +
       '<div class="bar" role="img" aria-label="Your best lineup is ' + ord(best[1]) + " of " + N + ', paid places ' + paid + '"><i class="t"></i><i class="p" style="width:' + lineP + '%"></i><i class="l" style="left:' + lineP + '%"></i><i class="d" style="left:calc(' + dotP + '% - 7px)"></i></div>' +
       '<div class="s">' + r.im + " of " + r.es.length + " in the money. Best is " + ord(best[1]) + " of " + N.toLocaleString() + " with " + best[2] + " points." + "</div>" +
       '<div class="m s">' + (paid ? (paid === 1 ? "Only 1st gets paid" : "Top " + paid.toLocaleString() + " get paid") + (L.cash_pts != null ? ", last paid score " + L.cash_pts : "") + ". " : "") + (gap != null && !c.fin ? (Math.abs(gap) < 0.005 ? "Your best is right on the line. " : gap > 0 ? "Your best is " + gap.toFixed(2) + " above the line. " : "Your best is " + (-gap).toFixed(2) + " behind the line. ") : "") + (firstW ? "First wins " + firstW + "." : "") + "</div></summary>" + vsField(c, r.es) + "</details>"; }).join("");
-  const contests = '<div class="c" style="padding-bottom:6px"><div class="r"><div class="k">Contests</div><span class="m xs">tap a contest to compare with its field</span></div>' + cl + "</div>";
+  const contests = '<div class="c sec" id="s-contests" style="padding-bottom:6px"><div class="r"><div class="k ttl">Contests</div><span class="m xs">tap a contest to compare with its field</span></div>' + cl + "</div>";
 
   // ---- lineups
   const all = []; rows.forEach((r) => r.es.forEach((e) => all.push({ c: r.c, e, v: payFor(r.c, e[1], 2) + payFor(r.c, e[1], 3) })));
@@ -335,18 +340,20 @@ function render(shown, byC) {
     const pls = e[5].map((t) => { const k = tok(t); if (k.nm === "LOCKED") { hid++; return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm m">Hidden until his game starts</span></div>'; }
       const p = (c.pm || {})[k.nm] || {}, o = ownOf(c, k), sal = salOf(c, k), st = stWord(gameOf(c, k.nm));
       return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, k.nm), p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + '</span></span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
-    return "<details" + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + e[2] + ' pts</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + "</details>"; };
-  const CAP = 40, lus = '<div class="c" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k">Lineups</div><span class="m xs">best paid first, tap to open</span></div><div class="lus">' + all.slice(0, CAP).map(luHtml).join("") + "</div>" + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
+    return '<details data-k="l:' + c.id + ":" + e[5].join(".") + '"' + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + e[2] + ' pts</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + "</details>"; };
+  const CAP = 40, lus = '<div class="c sec" id="s-lineups" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k ttl">Lineups</div><span class="m xs">best paid first, tap to open</span></div><div class="lus">' + all.slice(0, CAP).map(luHtml).join("") + "</div>" + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
 
   // ---- players against the field
   const exL = Object.keys(ex).sort((a, b) => ex[b].n - ex[a].n).slice(0, 12).map((nm) => { const z = ex[nm], p = (z.c.pm || {})[nm] || {}, st = stWord(gameOf(z.c, nm)), mine = 100 * z.n / n, field = z.f / z.n;
     return '<div class="row"><div class="r"><span style="font-weight:600">' + esc(nm) + '</span><span class="s" style="font-weight:700">' + (z.pts != null ? z.pts + " pts" : "") + '</span></div><div class="r m s"><span>' + [jersey(z.c, nm), p.pos, p.team].filter(Boolean).map(esc).join(" · ") + " · you " + mine.toFixed(0) + "% · field " + field.toFixed(0) + '%</span><span class="' + st[1] + '">' + st[0] + "</span></div></div>"; }).join("");
-  const players = exL ? '<div class="c" style="padding-bottom:6px"><div class="k">Your players against the field</div><div class="m s" style="margin:2px 0 8px">Where you differ from the room is where your day is decided.</div>' + exL + "</div>" : "";
+  const players = exL ? '<div class="c sec" id="s-players" style="padding-bottom:6px"><div class="k ttl">Your players against the field</div><div class="m s" style="margin:2px 0 8px">Where you differ from the room is where your day is decided.</div>' + exL + "</div>" : "";
 
-  const open = [...document.querySelectorAll("#out details")].map((d) => d.open), y = window.scrollY;
   // phone: one column in reading order. desktop: big type, the day and what you need side by side, then full-width sections with room for detail
-  $("out").innerHTML = '<div class="lay"><div class="duo">' + hero + need + "</div>" + games + contests + lus + players + "</div>";
-  if (open.length) { document.querySelectorAll("#out details").forEach((d, i) => { if (i < open.length) d.open = open[i]; }); window.scrollTo(0, y); }
+  const wasOpen = OPENED, scY = window.scrollY;
+  const nav = '<nav class="jump" aria-label="Sections">' + [["s-today", "Today"], ["s-need", "What you need"], games && ["s-games", "Games"], ["s-contests", "Contests"], ["s-lineups", "Lineups"], players && ["s-players", "Players"]].filter(Boolean).map((x) => '<a href="#' + x[0] + '">' + x[1] + "</a>").join("") + "</nav>";
+  $("out").innerHTML = nav + '<div class="lay"><div class="duo">' + hero + need + "</div>" + games + contests + lus + players + "</div>";
+  if (wasOpen) { document.querySelectorAll("#out details[data-k]").forEach((d) => { d.open = !!wasOpen[d.dataset.k]; }); window.scrollTo(0, scY); }
+  OPENED = OPENED || {}; document.querySelectorAll("#out details[data-k]").forEach((d) => { if (d.open) OPENED[d.dataset.k] = 1; d.addEventListener("toggle", () => { if (d.open) OPENED[d.dataset.k] = 1; else delete OPENED[d.dataset.k]; }); });
 }
 
 document.addEventListener("change", async (ev) => { const t = ev.target; if (!t || !t.dataset || !t.dataset.box || !LASTR) return; BOXSRC[t.dataset.box] = t.value; const c = META.contests.find((x) => x && x.id === t.value); if (c) await needC(c); render(LASTR[0], LASTR[1]); });
@@ -357,7 +364,9 @@ function ask() {
 }
 try { USER = localStorage.getItem("gtSweatUser") || ""; } catch (e) {}
 if (USER) load(USER, false); else ask();
-setInterval(async () => { if (document.hidden || !USER || BUSY) { stamp(); return; } try { const m = await get("meta.json"); if (!META || m.built !== META.built) await load(USER, true); else stamp(); } catch (e) { stamp(); } }, 60000);
+const tick = async () => { if (document.hidden || !USER || BUSY) { stamp(); return; } try { const m = await get("meta.json"); if (!META || m.built !== META.built) await load(USER, true); else stamp(); } catch (e) { stamp(); } };
+setInterval(tick, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 </script>
 </body>
 </html>
