@@ -49,6 +49,25 @@ input[type=text]{flex:1 1 200px;min-height:44px;background:var(--ground);color:v
 button{min-height:44px;border-radius:6px;border:1px solid var(--gold);background:var(--gold);color:var(--ground);font-weight:700;padding:0 18px;cursor:pointer}
 button.link{background:none;border:0;color:var(--gold);min-height:44px;padding:0 4px;font-weight:600;text-decoration:underline}
 .note{border:1px solid var(--line);border-radius:6px;padding:10px 14px}
+.lay{display:flex;flex-direction:column;gap:14px}
+.duo{display:flex;flex-direction:column;gap:14px}
+@media (min-width:1000px){
+body{font-size:17px}
+.wrap{max-width:1500px;padding:22px 28px;gap:20px}
+.lay{gap:20px}
+.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.logo{height:46px;width:288px}
+.c{padding:24px 28px}
+.k{font-size:13px}.s{font-size:16px}.xs{font-size:14px}.chip{font-size:14px;padding:5px 10px}
+.big{font-size:84px}
+.tile{padding:14px 16px}.tile b{font-size:28px}
+summary{padding:16px 0}
+table.bx{font-size:16px}table.bx th{font-size:13px;padding:6px 0 6px 16px}table.bx td{padding:9px 0 9px 16px}
+.pl{font-size:16px;padding:10px 0;gap:14px}.pl .sl{width:64px}.pl .st{width:120px}.pl .pt{width:70px;font-size:18px}
+.bar{height:26px}
+.vf{columns:2;column-gap:56px}.vf table,.vf .tiles{break-inside:avoid}.vf .k{break-after:avoid}
+.lus{columns:2;column-gap:56px}.lus details{break-inside:avoid}
+}
 </style>
 </head>
 <body>
@@ -291,7 +310,7 @@ function render(shown, byC) {
           row("Salary per open spot", per(myLeft, myOpen), per(fLeft, fOpen), po == null ? "" : dl(po, "$", 0)) +
           (ft != null ? row("Player minutes left", mt.toFixed(0), (+ft).toFixed(0), dl(mt - ft, "", 0)) : "") +
           "</tbody></table><div class='m xs' style='padding-top:4px'>" + (ol ? "Your open spots" + (N > 1 ? " per lineup" : "") + ": " + ol + ". " : "") + "Averages per lineup. A spot is open until that player's game starts.</div>"; } }
-    return "<div style='padding:4px 0 10px'>" +
+    return "<div class='vf' style='padding:4px 0 10px'>" +
       "<div class='tiles'><div class='tile'><span class='k' style='font-size:10px'>Price per player</span><b>" + (salN ? "$" + Math.round(salSum / salN).toLocaleString() : "") + "</b><span class='m xs'>" + (fs != null ? "field middle $" + Math.round(fs).toLocaleString() : "you, shown players") + "</span></div><div class='tile'><span class='k' style='font-size:10px'>Ownership per player</span><b>" + (ownN ? (ownSum / ownN).toFixed(0) + "%" : "") + "</b><span class='m xs'>" + (fo != null ? "field middle " + (+fo).toFixed(0) + "%" : "you, shown players") + "</span></div></div>" +
       swap +
       (cl ? "<div class='k' style='margin:12px 0 4px'>Captain and flex</div><table class='bx'><thead><tr><th>Player</th><th>Your captain</th><th>Field captain</th><th>Your flex</th></tr></thead><tbody>" + cl + "</tbody></table>" : "") +
@@ -317,7 +336,7 @@ function render(shown, byC) {
       const p = (c.pm || {})[k.nm] || {}, o = ownOf(c, k), sal = salOf(c, k), st = stWord(gameOf(c, k.nm));
       return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, k.nm), p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + '</span></span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
     return "<details" + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + e[2] + ' pts</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + "</details>"; };
-  const CAP = 40, lus = '<div class="c" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k">Lineups</div><span class="m xs">best paid first, tap to open</span></div>' + all.slice(0, CAP).map(luHtml).join("") + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
+  const CAP = 40, lus = '<div class="c" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k">Lineups</div><span class="m xs">best paid first, tap to open</span></div><div class="lus">' + all.slice(0, CAP).map(luHtml).join("") + "</div>" + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
 
   // ---- players against the field
   const exL = Object.keys(ex).sort((a, b) => ex[b].n - ex[a].n).slice(0, 12).map((nm) => { const z = ex[nm], p = (z.c.pm || {})[nm] || {}, st = stWord(gameOf(z.c, nm)), mine = 100 * z.n / n, field = z.f / z.n;
@@ -325,7 +344,8 @@ function render(shown, byC) {
   const players = exL ? '<div class="c" style="padding-bottom:6px"><div class="k">Your players against the field</div><div class="m s" style="margin:2px 0 8px">Where you differ from the room is where your day is decided.</div>' + exL + "</div>" : "";
 
   const open = [...document.querySelectorAll("#out details")].map((d) => d.open), y = window.scrollY;
-  $("out").innerHTML = '<div class="cols"><div class="col">' + hero + games + '</div><div class="col">' + need + players + '</div><div class="col">' + contests + lus + "</div></div>";
+  // phone: one column in reading order. desktop: big type, the day and what you need side by side, then full-width sections with room for detail
+  $("out").innerHTML = '<div class="lay"><div class="duo">' + hero + need + "</div>" + games + contests + lus + players + "</div>";
   if (open.length) { document.querySelectorAll("#out details").forEach((d, i) => { if (i < open.length) d.open = open[i]; }); window.scrollTo(0, y); }
 }
 
