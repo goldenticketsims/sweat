@@ -41,6 +41,7 @@ summary{list-style:none;cursor:pointer;padding:12px 0;min-height:44px}
 summary::-webkit-details-marker{display:none}
 .pl{display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
 .pl .sl{width:36px;color:var(--muted)}.pl .nm{flex:1;min-width:0}.pl .st{width:74px;text-align:right}.pl .pt{width:48px;text-align:right;font-weight:700}
+table.bx{width:100%;border-collapse:collapse;font-size:13px}table.bx th{font-size:11px;font-weight:600;color:var(--muted);text-align:right;padding:4px 0 4px 8px}table.bx td{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);white-space:nowrap}table.bx th:first-child,table.bx td:first-child{text-align:left;padding-left:0;white-space:normal}
 .tv{font-weight:700;border:1px solid var(--line);border-radius:3px;padding:0 5px}
 form{display:flex;gap:8px;flex-wrap:wrap}
 input[type=text]{flex:1 1 200px;min-height:44px;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:0 12px}
@@ -228,16 +229,24 @@ function render(shown, byC) {
     (forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
     (hidden ? '<div class="row m s">' + hidden + " of your player spots are still hidden. DraftKings shows a player once his game starts.</div>" : "") + "</div>";
 
-  // ---- games
+  // ---- your share of lineups holding each player
+  const ex = {}; rows.forEach((r) => r.es.forEach((e) => { const seen = {}; e[5].forEach((t) => { const k = tok(t); if (k.nm === "LOCKED" || seen[k.nm]) return; seen[k.nm] = 1; const o = ownOf(r.c, k); const z = ex[k.nm] = ex[k.nm] || { n: 0, f: 0, c: r.c, pts: null }; z.n++; if (o) { z.f += o[0]; z.pts = o[1]; } }); }));
+  // ---- games, each opening to a fantasy box score: every player's points, price, field ownership and your share
+  const box = (g) => { const key = g.away + " @ " + g.home; let c = null; rows.forEach((r) => { if ((r.c.gc || []).some((z) => z.away === g.away && z.home === g.home) && (!c || (r.c.gt !== "showdown" && c.gt === "showdown") || ((r.c.gt === "showdown") === (c.gt === "showdown") && (r.c.size || 0) > (c.size || 0)))) c = r.c; });
+    if (!c) return "";
+    const pl = Object.keys(c.pm || {}).filter((nm) => c.pm[nm].game === key).map((nm) => { const o = ownOf(c, { sl: "FLEX", nm }), sal = (c.sal || {})[nm] || (c.sal || {})["FLEX " + nm]; return { nm, p: c.pm[nm], own: o ? o[0] : 0, pts: o && o[1] != null ? o[1] : null, sal, mine: ex[nm] ? 100 * ex[nm].n / n : 0 }; })
+      .filter((x) => x.own > 0 || x.pts || x.mine > 0).sort((a, b) => (b.pts || 0) - (a.pts || 0) || b.own - a.own);
+    if (!pl.length) return '<div class="m s" style="padding:8px 0">No players from this game are showing yet.</div>';
+    return '<div style="overflow-x:auto"><table class="bx"><thead><tr><th>Player</th><th>Price</th><th>Pts</th><th>Field</th><th>You</th></tr></thead><tbody>' + pl.map((x) => '<tr><td><span style="font-weight:600">' + esc(x.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, x.nm), x.p.pos, x.p.team].filter(Boolean).map(esc).join(" · ") + "</span></td><td>" + (x.sal ? "$" + Number(x.sal).toLocaleString() : "") + '</td><td style="font-weight:700">' + (x.pts != null ? x.pts : "") + "</td><td>" + (+x.own).toFixed(0) + '%</td><td class="' + (x.mine > x.own + 0.5 ? "good" : x.mine > 0 ? "" : "m") + '">' + x.mine.toFixed(0) + "%</td></tr>").join("") + '</tbody></table></div><div class="m xs" style="padding:6px 0">Field ownership is from ' + esc(c.name) + ". You is your share of all " + n + " lineups.</div>"; };
   const gseen = {}, gl = [];
   rows.forEach((r) => (r.c.gc || []).forEach((g) => { const key = g.away + "@" + g.home; if (gseen[key]) return; gseen[key] = 1; const x = GAMES[key];
     let start = NaN; Object.keys(r.c.pm || {}).some((nm) => { const p = r.c.pm[nm]; if (p.game === g.away + " @ " + g.home && p.start) { start = Date.parse(p.start + "Z"); return true; } return false; });
     const xx = findX(r.c.sport, g.away + " @ " + g.home, start), sc = xx && xx.state !== "pre" ? xx : x;
     const st = xx && xx.state ? xx.state : x ? x.state : clockState(start);
     const mid = st === "post" ? ["Final", "m"] : st === "in" ? [xx && xx.detail ? xx.detail : qClock(r.c.sport, x ? x.share : null), "lv"] : [isFinite(start) ? new Date(start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "To come", "m"];
-    gl.push('<div class="row"><div class="r"><span style="font-weight:600">' + esc(g.away) + (sc && st !== "pre" ? " " + sc.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (sc && st !== "pre" ? " " + sc.home_pts : "") + "</span></div>" +
-      '<div class="r m xs"><span>' + (xx && xx.tv ? '<span class="tv" style="color:var(--text)">' + esc(xx.tv) + "</span>" : "") + "</span><span>" + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</span></div></div>"); }));
-  const games = gl.length ? '<div class="c" style="padding-bottom:6px"><div class="k" style="margin-bottom:8px">Games</div>' + gl.join("") + "</div>" : "";
+    gl.push((st === "in" ? "0" : st === "pre" ? "1" : "2") + (isFinite(start) ? start : 0) + "|" + '<details class="gm"><summary><div class="r"><span style="font-weight:600">' + esc(g.away) + (sc && st !== "pre" ? " " + sc.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (sc && st !== "pre" ? " " + sc.home_pts : "") + "</span></div>" +
+      '<div class="r m xs"><span>' + (xx && xx.tv ? '<span class="tv" style="color:var(--text)">' + esc(xx.tv) + "</span>" : "") + "</span><span>" + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</span></div></summary>" + box(g) + "</details>"); }));
+  const games = gl.length ? '<div class="c" style="padding-bottom:6px"><div class="r" style="margin-bottom:8px"><div class="k">Games</div><span class="m xs">tap a game for its fantasy box score</span></div>' + gl.sort().map((x) => x.slice(x.indexOf("|") + 1)).join("") + "</div>" : "";
 
   // ---- contests
   rows.sort((a, b) => (b.cash + b.tix) - (a.cash + a.tix) || b.es.length - a.es.length);
@@ -261,7 +270,6 @@ function render(shown, byC) {
   const CAP = 40, lus = '<div class="c" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k">Lineups</div><span class="m xs">best paid first, tap to open</span></div>' + all.slice(0, CAP).map(luHtml).join("") + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
 
   // ---- players against the field
-  const ex = {}; rows.forEach((r) => r.es.forEach((e) => { const seen = {}; e[5].forEach((t) => { const k = tok(t); if (k.nm === "LOCKED" || seen[k.nm]) return; seen[k.nm] = 1; const o = ownOf(r.c, k); const z = ex[k.nm] = ex[k.nm] || { n: 0, f: 0, c: r.c, pts: null }; z.n++; if (o) { z.f += o[0]; z.pts = o[1]; } }); }));
   const exL = Object.keys(ex).sort((a, b) => ex[b].n - ex[a].n).slice(0, 12).map((nm) => { const z = ex[nm], p = (z.c.pm || {})[nm] || {}, st = stWord(gameOf(z.c, nm)), mine = 100 * z.n / n, field = z.f / z.n;
     return '<div class="row"><div class="r"><span style="font-weight:600">' + esc(nm) + '</span><span class="s" style="font-weight:700">' + (z.pts != null ? z.pts + " pts" : "") + '</span></div><div class="r m s"><span>' + [jersey(z.c, nm), p.pos, p.team].filter(Boolean).map(esc).join(" · ") + " · you " + mine.toFixed(0) + "% · field " + field.toFixed(0) + '%</span><span class="' + st[1] + '">' + st[0] + "</span></div></div>"; }).join("");
   const players = exL ? '<div class="c" style="padding-bottom:6px"><div class="k">Your players against the field</div><div class="m s" style="margin:2px 0 8px">Where you differ from the room is where your day is decided.</div>' + exL + "</div>" : "";
