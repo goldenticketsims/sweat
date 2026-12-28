@@ -43,6 +43,7 @@ summary::-webkit-details-marker{display:none}
 .pl .sl{width:36px;color:var(--muted)}.pl .nm{flex:1;min-width:0}.pl .st{width:74px;text-align:right}.pl .pt{width:48px;text-align:right;font-weight:700}
 select{font:inherit;max-width:100%;min-height:36px;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:0 6px}
 table.bx{width:100%;border-collapse:collapse;font-size:13px}table.bx th{font-size:11px;font-weight:600;color:var(--muted);text-align:right;padding:4px 0 4px 8px}table.bx td{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);white-space:nowrap}table.bx th:first-child,table.bx td:first-child{text-align:left;padding-left:0;white-space:normal}
+.stl{color:var(--text);opacity:.85;white-space:normal}
 .tv{font-weight:700;border:1px solid var(--line);border-radius:3px;padding:0 5px}
 form{display:flex;gap:8px;flex-wrap:wrap}
 input[type=text]{flex:1 1 200px;min-height:44px;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:0 12px}
@@ -149,7 +150,7 @@ function stWord(gi) {
 
 // ---- TV channel, game clock and jersey numbers from the public scoreboard and rosters. Blank stays blank if anything is missing.
 const SB = { cfb: "football/college-football", nfl: "football/nfl", cbb: "basketball/mens-college-basketball", nba: "basketball/nba", nhl: "hockey/nhl" };
-let XG = {}, JER = {}, XAT = {};
+let XG = {}, JER = {}, XAT = {}, STATS = {}, SAT = {};
 const normName = (n) => String(n).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'’]/g, "").replace(/\s+(jr|sr|ii|iii|iv|v)$/, "").replace(/[^a-z ]/g, "").trim();
 async function extras(sports, teams) {
   await Promise.all(sports.filter((sp) => SB[sp] && !(XAT[sp] && Date.now() - XAT[sp] < 45000)).map(async (sp) => {
@@ -160,10 +161,17 @@ async function extras(sports, teams) {
       (j.events || []).forEach((ev) => { const cp = (ev.competitions || [])[0]; if (!cp) return;
         const aw = cp.competitors.find((x) => x.homeAway === "away"), hm = cp.competitors.find((x) => x.homeAway === "home"); if (!aw || !hm) return;
         const st = (cp.status || {}).type || {}, bc = (cp.broadcasts || []).map((b) => (b.names || []).join("/")).filter(Boolean).join(", ") || (((cp.geoBroadcasts || [])[0] || {}).media || {}).shortName || "";
-        XG[sp + ":" + aw.team.abbreviation.toUpperCase() + "@" + hm.team.abbreviation.toUpperCase()] = { state: st.state, detail: st.shortDetail || "", tv: bc, away_pts: +aw.score || 0, home_pts: +hm.score || 0, start: Date.parse(cp.date || ev.date), ids: { [aw.team.abbreviation.toUpperCase()]: aw.team.id, [hm.team.abbreviation.toUpperCase()]: hm.team.id }, a: aw.team.abbreviation.toUpperCase(), h: hm.team.abbreviation.toUpperCase() };
+        XG[sp + ":" + aw.team.abbreviation.toUpperCase() + "@" + hm.team.abbreviation.toUpperCase()] = { id: ev.id, state: st.state, detail: st.shortDetail || "", tv: bc, away_pts: +aw.score || 0, home_pts: +hm.score || 0, start: Date.parse(cp.date || ev.date), ids: { [aw.team.abbreviation.toUpperCase()]: aw.team.id, [hm.team.abbreviation.toUpperCase()]: hm.team.id }, a: aw.team.abbreviation.toUpperCase(), h: hm.team.abbreviation.toUpperCase() };
       });
     } catch (e) {}
   }));
+  // real stat lines from the public box score, for games that have started: while live at most every 45 s, once more when final
+  const evs = {}; teams.forEach((t) => { const x = findX(t.sp, t.game); if (x && x.id && (x.state === "in" || x.state === "post")) evs[t.sp + ":" + x.id] = { sp: t.sp, x }; });
+  await Promise.all(Object.keys(evs).map(async (k) => { const { sp, x } = evs[k], last = SAT[k];
+    if (last && (last.fin || Date.now() - last.at < 45000)) return;
+    try { const j = await (await fetch("https://site.api.espn.com/apis/site/v2/sports/" + SB[sp] + "/summary?event=" + encodeURIComponent(x.id), { cache: "no-store" })).json();
+      statLines(sp, j); SAT[k] = { at: Date.now(), fin: x.state === "post" };
+    } catch (e) {} }));
   // rosters, once per team per visit
   await Promise.all(teams.map(async (t) => { const key = t.sp + ":" + t.team; if (JER[key] || !SB[t.sp]) return; const x = findX(t.sp, t.game); const id = x && (x.ids[t.team] || (t.away ? x.ids[x.a] : x.ids[x.h])); if (!id) return;
     JER[key] = {};
@@ -178,6 +186,30 @@ function findX(sp, game, start) {
   const c = Object.keys(XG).filter((k) => k.startsWith(sp + ":")).map((k) => XG[k]).filter((g) => (g.a === a || g.h === h || g.a.startsWith(a) || a.startsWith(g.a) || g.h.startsWith(h) || h.startsWith(g.h)) && (!isFinite(start) || Math.abs(g.start - start) < 40 * 60000));
   return c.length === 1 ? c[0] : null;
 }
+// turn a public box score into one short stat line per player
+function statLines(sp, j) {
+  const acc = {}, add = (nm, txt) => { if (!nm || !txt) return; const k = sp + ":" + normName(nm); (acc[k] = acc[k] || []).push(txt); };
+  const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+  (((j || {}).boxscore || {}).players || []).forEach((tm) => (tm.statistics || []).forEach((cat) => {
+    const L = (cat.labels || []).map((x) => String(x).toUpperCase()), at = (a, lab) => { const i = L.indexOf(lab); return i < 0 ? null : (a.stats || [])[i]; };
+    (cat.athletes || []).forEach((a) => { const nm = a.athlete && (a.athlete.displayName || a.athlete.fullName); if (!nm || !(a.stats || []).length) return;
+      const td = at(a, "TD"), tdT = td != null && num(td) > 0 ? ", " + num(td) + " TD" : "";
+      if (sp === "cfb" || sp === "nfl") {
+        if (cat.name === "passing") { const it = at(a, "INT"); add(nm, at(a, "C/ATT") + ", " + at(a, "YDS") + " pass yds" + tdT + (it != null && num(it) > 0 ? ", " + num(it) + " INT" : "")); }
+        else if (cat.name === "rushing") { if (num(at(a, "CAR")) > 0) add(nm, at(a, "CAR") + " car, " + at(a, "YDS") + " yds" + tdT); }
+        else if (cat.name === "receiving") { const tg = at(a, "TGTS"); add(nm, at(a, "REC") + " rec" + (tg != null ? " on " + tg + " tgt" : "") + ", " + at(a, "YDS") + " yds" + tdT); }
+        else if (cat.name === "fumbles") { if (num(at(a, "LOST")) > 0) add(nm, num(at(a, "LOST")) + " fum lost"); }
+        else if (cat.name === "kicking") { add(nm, [at(a, "FG") != null ? at(a, "FG") + " FG" : "", at(a, "XP") != null ? at(a, "XP") + " XP" : ""].filter(Boolean).join(", ")); }
+      } else if (sp === "cbb" || sp === "nba") {
+        const g = (lab, word) => { const v = at(a, lab); return v != null && v !== "" && (lab === "MIN" || lab === "PTS" || num(v) > 0 || /-/.test(v)) ? v + " " + word : ""; };
+        add(nm, [g("MIN", "min"), g("PTS", "pts"), g("REB", "reb"), g("AST", "ast"), g("STL", "stl"), g("BLK", "blk"), g("TO", "to"), g("3PT", "3pt"), g("FG", "fg")].filter(Boolean).join(" · "));
+      } else if (sp === "nhl") {
+        const g = (lab, word) => { const v = at(a, lab); return v != null && num(v) !== 0 ? v + " " + word : ""; };
+        add(nm, [g("G", "g"), g("A", "a"), g("S", "sog"), g("SOG", "sog"), g("BS", "blk"), g("SV", "saves"), g("GA", "ga")].filter(Boolean).join(" · "));
+      } }); }));
+  Object.keys(acc).forEach((k) => { STATS[k] = acc[k].join(" · "); });
+}
+const statOf = (c, nm) => STATS[c.sport + ":" + normName(nm)] || "";
 const jersey = (c, nm) => { const p = (c.pm || {})[nm]; const r = p && JER[c.sport + ":" + p.team]; const v = r && r[normName(nm)]; return v ? "#" + v : ""; };
 
 // ---- which contest's ownership a box score shows: the flagship by default, any contest on the slate by choice
@@ -274,7 +306,7 @@ function render(shown, byC) {
     const pl = Object.keys(c.pm || {}).filter((nm) => c.pm[nm].game === key).map((nm) => { const o = ownOf(c, { sl: "FLEX", nm }), sal = (c.sal || {})[nm] || (c.sal || {})["FLEX " + nm]; return { nm, p: c.pm[nm], own: o ? o[0] : 0, pts: o && o[1] != null ? o[1] : null, sal, mine: ex[nm] ? 100 * ex[nm].n / n : 0 }; })
       .filter((x) => x.own > 0 || x.pts || x.mine > 0).sort((a, b) => (b.pts || 0) - (a.pts || 0) || b.own - a.own);
     if (!pl.length) return sel + '<div class="m s" style="padding:8px 0">No players from this game are showing yet.</div>';
-    return sel + '<div style="overflow-x:auto"><table class="bx"><thead><tr><th>Player</th><th>Price</th><th>Pts</th><th>Field</th><th>You</th></tr></thead><tbody>' + pl.map((x) => '<tr><td><span style="font-weight:600">' + esc(x.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, x.nm), x.p.pos, x.p.team].filter(Boolean).map(esc).join(" · ") + "</span></td><td>" + (x.sal ? "$" + Number(x.sal).toLocaleString() : "") + '</td><td style="font-weight:700">' + (x.pts != null ? x.pts : "") + "</td><td>" + (+x.own).toFixed(0) + '%</td><td class="' + (x.mine > x.own + 0.5 ? "good" : x.mine > 0 ? "" : "m") + '">' + x.mine.toFixed(0) + "%</td></tr>").join("") + '</tbody></table></div><div class="m xs" style="padding:6px 0">You is your share of all ' + n + " lineups.</div>"; };
+    return sel + '<div style="overflow-x:auto"><table class="bx"><thead><tr><th>Player</th><th>Price</th><th>Pts</th><th>Field</th><th>You</th></tr></thead><tbody>' + pl.map((x) => '<tr><td><span style="font-weight:600">' + esc(x.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, x.nm), x.p.pos, x.p.team].filter(Boolean).map(esc).join(" · ") + "</span>" + (statOf(c, x.nm) ? '<span class="xs stl" style="display:block">' + esc(statOf(c, x.nm)) + "</span>" : "") + "</td><td>" + (x.sal ? "$" + Number(x.sal).toLocaleString() : "") + '</td><td style="font-weight:700">' + (x.pts != null ? x.pts : "") + "</td><td>" + (+x.own).toFixed(0) + '%</td><td class="' + (x.mine > x.own + 0.5 ? "good" : x.mine > 0 ? "" : "m") + '">' + x.mine.toFixed(0) + "%</td></tr>").join("") + '</tbody></table></div><div class="m xs" style="padding:6px 0">You is your share of all ' + n + " lineups.</div>"; };
   const gseen = {}, gl = [];
   rows.forEach((r) => (r.c.gc || []).forEach((g) => { const key = g.away + "@" + g.home; if (gseen[key]) return; gseen[key] = 1; const x = GAMES[key];
     let start = NaN; Object.keys(r.c.pm || {}).some((nm) => { const p = r.c.pm[nm]; if (p.game === g.away + " @ " + g.home && p.start) { start = Date.parse(p.start + "Z"); return true; } return false; });
@@ -339,7 +371,7 @@ function render(shown, byC) {
   const luHtml = (x, i) => { const c = x.c, e = x.e; let hid = 0;
     const pls = e[5].map((t) => { const k = tok(t); if (k.nm === "LOCKED") { hid++; return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm m">Hidden until his game starts</span></div>'; }
       const p = (c.pm || {})[k.nm] || {}, o = ownOf(c, k), sal = salOf(c, k), st = stWord(gameOf(c, k.nm));
-      return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, k.nm), p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + '</span></span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
+      return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, k.nm), p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + "</span>" + (statOf(c, k.nm) ? '<span class="xs stl" style="display:block">' + esc(statOf(c, k.nm)) + "</span>" : "") + '</span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
     return '<details data-k="l:' + c.id + ":" + e[5].join(".") + '"' + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + e[2] + ' pts</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + "</details>"; };
   const CAP = 40, lus = '<div class="c sec" id="s-lineups" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k ttl">Lineups</div><span class="m xs">best paid first, tap to open</span></div><div class="lus">' + all.slice(0, CAP).map(luHtml).join("") + "</div>" + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
 
