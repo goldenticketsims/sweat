@@ -40,7 +40,7 @@ details{border-top:1px solid var(--line)}
 summary{list-style:none;cursor:pointer;padding:12px 0;min-height:44px}
 summary::-webkit-details-marker{display:none}
 .pl{display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
-.pl .sl{width:36px;color:var(--muted)}.pl .nm{flex:1;min-width:0}.pl .st{width:64px;text-align:right}.pl .pt{width:48px;text-align:right;font-weight:700}
+.pl .sl{width:36px;color:var(--muted)}.pl .nm{flex:1;min-width:0}.pl .st{width:74px;text-align:right}.pl .pt{width:48px;text-align:right;font-weight:700}
 .tv{font-weight:700;border:1px solid var(--line);border-radius:3px;padding:0 5px}
 form{display:flex;gap:8px;flex-wrap:wrap}
 input[type=text]{flex:1 1 200px;min-height:44px;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:0 12px}
@@ -101,15 +101,58 @@ function gameOf(c, nm) {
   const p = (c.pm || {})[nm]; if (!p) return null;
   const g = GAMES[p.game && p.game.replace(" @ ", "@")] || null;
   const start = p.start ? Date.parse(p.start + "Z") : NaN;
-  let state = g ? g.state : (isFinite(start) && Date.now() >= start ? "in" : "pre");
-  return { p, g, start, state };
+  const x = findX(c.sport, p.game, start);
+  let state = x && x.state ? x.state : g ? g.state : clockState(start);
+  return { p, g, x, start, state, sport: c.sport };
 }
+// quarter and clock for football from the share of the game played, when the scoreboard gives no clock
+function qClock(sport, share) {
+  if (share == null || (sport !== "cfb" && sport !== "nfl")) return "Playing";
+  const el = Math.max(0, Math.min(59.99, share * 60)), q = Math.floor(el / 15) + 1, left = 15 - (el - 15 * (q - 1)), mm = Math.floor(left), ss = Math.round((left - mm) * 60);
+  if (Math.abs(el - 30) < 0.01) return "Halftime";
+  return "Q" + q + " " + (ss === 60 ? mm + 1 : mm) + ":" + String(ss === 60 ? 0 : ss).padStart(2, "0");
+}
+// with no live game state: before kickoff, playing, or over once 5 hours have passed
+const clockState = (start) => !isFinite(start) || Date.now() < start ? "pre" : Date.now() - start > 5 * 3600000 ? "post" : "in";
 function stWord(gi) {
   if (!gi) return ["", "m"];
   if (gi.state === "post") return ["Final", "m"];
-  if (gi.state === "in") return [gi.g && gi.g.share != null ? Math.round(100 * gi.g.share) + "% played" : "Playing", "lv"];
+  if (gi.state === "in") return [gi.x && gi.x.detail ? gi.x.detail : qClock(gi.sport, gi.g ? gi.g.share : null), "lv"];
   return [isFinite(gi.start) ? new Date(gi.start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "To come", "m"];
 }
+
+// ---- TV channel, game clock and jersey numbers from the public scoreboard and rosters. Blank stays blank if anything is missing.
+const SB = { cfb: "football/college-football", nfl: "football/nfl", cbb: "basketball/mens-college-basketball", nba: "basketball/nba", nhl: "hockey/nhl" };
+let XG = {}, JER = {}, XAT = {};
+const normName = (n) => String(n).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'’]/g, "").replace(/\s+(jr|sr|ii|iii|iv|v)$/, "").replace(/[^a-z ]/g, "").trim();
+async function extras(sports, teams) {
+  await Promise.all(sports.filter((sp) => SB[sp] && !(XAT[sp] && Date.now() - XAT[sp] < 45000)).map(async (sp) => {
+    try {
+      XAT[sp] = Date.now();
+      const url = "https://site.api.espn.com/apis/site/v2/sports/" + SB[sp] + "/scoreboard?limit=300" + (sp === "cfb" ? "&groups=80" : sp === "cbb" ? "&groups=50" : "");
+      const j = await (await fetch(url, { cache: "no-store" })).json();
+      (j.events || []).forEach((ev) => { const cp = (ev.competitions || [])[0]; if (!cp) return;
+        const aw = cp.competitors.find((x) => x.homeAway === "away"), hm = cp.competitors.find((x) => x.homeAway === "home"); if (!aw || !hm) return;
+        const st = (cp.status || {}).type || {}, bc = (cp.broadcasts || []).map((b) => (b.names || []).join("/")).filter(Boolean).join(", ") || (((cp.geoBroadcasts || [])[0] || {}).media || {}).shortName || "";
+        XG[sp + ":" + aw.team.abbreviation.toUpperCase() + "@" + hm.team.abbreviation.toUpperCase()] = { state: st.state, detail: st.shortDetail || "", tv: bc, away_pts: +aw.score || 0, home_pts: +hm.score || 0, start: Date.parse(cp.date || ev.date), ids: { [aw.team.abbreviation.toUpperCase()]: aw.team.id, [hm.team.abbreviation.toUpperCase()]: hm.team.id }, a: aw.team.abbreviation.toUpperCase(), h: hm.team.abbreviation.toUpperCase() };
+      });
+    } catch (e) {}
+  }));
+  // rosters, once per team per visit
+  await Promise.all(teams.map(async (t) => { const key = t.sp + ":" + t.team; if (JER[key] || !SB[t.sp]) return; const x = findX(t.sp, t.game); const id = x && (x.ids[t.team] || (t.away ? x.ids[x.a] : x.ids[x.h])); if (!id) return;
+    JER[key] = {};
+    try { const j = await (await fetch("https://site.api.espn.com/apis/site/v2/sports/" + SB[t.sp] + "/teams/" + id + "/roster")).json();
+      const put = (a) => { if (a && a.fullName && a.jersey != null && a.jersey !== "") JER[key][normName(a.fullName)] = String(a.jersey); };
+      (j.athletes || []).forEach((g) => { if (g && g.items) g.items.forEach(put); else put(g); });
+    } catch (e) { delete JER[key]; } }));
+}
+// a DraftKings game "AWY @ HOM" matched to the scoreboard: same codes, or same kickoff with one code the same
+function findX(sp, game, start) {
+  if (!game) return null; const [a, h] = game.split(" @ ").map((x) => x.toUpperCase()); const x = XG[sp + ":" + a + "@" + h]; if (x) return x;
+  const c = Object.keys(XG).filter((k) => k.startsWith(sp + ":")).map((k) => XG[k]).filter((g) => (g.a === a || g.h === h || g.a.startsWith(a) || a.startsWith(g.a) || g.h.startsWith(h) || h.startsWith(g.h)) && (!isFinite(start) || Math.abs(g.start - start) < 40 * 60000));
+  return c.length === 1 ? c[0] : null;
+}
+const jersey = (c, nm) => { const p = (c.pm || {})[nm]; const r = p && JER[c.sport + ":" + p.team]; const v = r && r[normName(nm)]; return v ? "#" + v : ""; };
 
 async function load(user, quiet) {
   if (BUSY) return; BUSY = true;
@@ -127,6 +170,9 @@ async function load(user, quiet) {
     }));
     const dgs = [...new Set(ids.map((ci) => M.contests[ci].dg).filter(Boolean))];
     await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
+    try { const sports = [...new Set(ids.map((ci) => M.contests[ci].sport))], tm = {};
+      ids.forEach((ci) => { const c = M.contests[ci]; byC[ci].forEach((e) => e[5].forEach((t) => { const k = tok(t), p = (c.pm || {})[k.nm]; if (p && p.team && p.game) tm[c.sport + ":" + p.team] = { sp: c.sport, team: p.team.toUpperCase(), game: p.game, away: p.game.split(" @ ")[0].toUpperCase() === p.team.toUpperCase() }; })); });
+      await Promise.race([extras(sports, Object.values(tm)), new Promise((r) => setTimeout(r, 6000))]); } catch (e) {}
     render(row ? row[0] : user, byC);
   } catch (e) {
     if (!quiet) $("out").innerHTML = '<div class="c">The live data could not be read just now. It will try again in a minute.</div>';
@@ -175,7 +221,7 @@ function render(shown, byC) {
   const live = Object.keys(sw).filter((nm) => { const gi = gameOf(info[nm], nm); return Math.abs(sw[nm]) >= 0.005 && (!gi || gi.state !== "post"); });
   const needRow = (nm, tag, cls) => { const c = info[nm], p = (c.pm || {})[nm] || {}, k = { sl: "", nm }, o = ownOf(c, k) || (c.own || {})["UTIL " + nm], sal = (c.sal || {})[nm] || (c.sal || {})["FLEX " + nm], gi = gameOf(c, nm), st = stWord(gi);
     return '<div class="row"><div class="r"><span class="k ' + cls + '">' + tag + '</span><span class="' + cls + '" style="font-weight:700">' + signed(sw[nm]) + ' per 5 points</span></div>' +
-      '<div style="font-size:16px;font-weight:600">' + esc(nm) + '</div><div class="m s">' + [p.pos, p.team, sal ? "$" + Number(sal).toLocaleString() : ""].filter(Boolean).map(esc).join(" · ") + "</div>" +
+      '<div style="font-size:16px;font-weight:600">' + esc(nm) + '</div><div class="m s">' + [jersey(c, nm), p.pos, p.team, sal ? "$" + Number(sal).toLocaleString() : ""].filter(Boolean).map(esc).join(" · ") + "</div>" +
       '<div class="m s">' + (o ? o[1] + " points so far. " : "") + (st[0] ? st[0] + ". " : "") + "In " + (held[nm] || 0) + " of your " + n + " lineups" + (o ? ", field " + o[0] + "%" : "") + ".</div></div>"; };
   const forL = live.filter((x) => sw[x] > 0).sort((a, b) => sw[b] - sw[a]).slice(0, 4), agL = live.filter((x) => sw[x] < 0).sort((a, b) => sw[a] - sw[b]).slice(0, 3);
   const need = '<div class="c" style="padding-bottom:4px"><div class="k">What you need</div><div class="m s" style="margin:2px 0 10px">What 5 more points from a player is worth to you, at the current standings. A guide, not a prediction.</div>' +
@@ -186,10 +232,11 @@ function render(shown, byC) {
   const gseen = {}, gl = [];
   rows.forEach((r) => (r.c.gc || []).forEach((g) => { const key = g.away + "@" + g.home; if (gseen[key]) return; gseen[key] = 1; const x = GAMES[key];
     let start = NaN; Object.keys(r.c.pm || {}).some((nm) => { const p = r.c.pm[nm]; if (p.game === g.away + " @ " + g.home && p.start) { start = Date.parse(p.start + "Z"); return true; } return false; });
-    const st = x ? x.state : (isFinite(start) && Date.now() >= start ? "in" : "pre");
-    const mid = st === "post" ? ["Final", "m"] : st === "in" ? [x && x.share != null ? Math.round(100 * x.share) + "% played" : "Playing", "lv"] : [isFinite(start) ? new Date(start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "To come", "m"];
-    gl.push('<div class="row"><div class="r"><span style="font-weight:600">' + esc(g.away) + (x && st !== "pre" ? " " + x.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (x && st !== "pre" ? " " + x.home_pts : "") + "</span></div>" +
-      '<div class="m xs" style="text-align:right">' + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</div></div>"); }));
+    const xx = findX(r.c.sport, g.away + " @ " + g.home, start), sc = xx && xx.state !== "pre" ? xx : x;
+    const st = xx && xx.state ? xx.state : x ? x.state : clockState(start);
+    const mid = st === "post" ? ["Final", "m"] : st === "in" ? [xx && xx.detail ? xx.detail : qClock(r.c.sport, x ? x.share : null), "lv"] : [isFinite(start) ? new Date(start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "To come", "m"];
+    gl.push('<div class="row"><div class="r"><span style="font-weight:600">' + esc(g.away) + (sc && st !== "pre" ? " " + sc.away_pts : "") + '</span><span class="' + mid[1] + ' s" style="font-weight:600">' + mid[0] + '</span><span style="font-weight:600">' + esc(g.home) + (sc && st !== "pre" ? " " + sc.home_pts : "") + "</span></div>" +
+      '<div class="r m xs"><span>' + (xx && xx.tv ? '<span class="tv" style="color:var(--text)">' + esc(xx.tv) + "</span>" : "") + "</span><span>" + (g.fav === "PK" ? "Pick" : esc(g.fav) + " −" + g.margin) + " · total " + g.total + "</span></div></div>"); }));
   const games = gl.length ? '<div class="c" style="padding-bottom:6px"><div class="k" style="margin-bottom:8px">Games</div>' + gl.join("") + "</div>" : "";
 
   // ---- contests
@@ -209,14 +256,14 @@ function render(shown, byC) {
   const luHtml = (x, i) => { const c = x.c, e = x.e; let hid = 0;
     const pls = e[5].map((t) => { const k = tok(t); if (k.nm === "LOCKED") { hid++; return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm m">Hidden until his game starts</span></div>'; }
       const p = (c.pm || {})[k.nm] || {}, o = ownOf(c, k), sal = salOf(c, k), st = stWord(gameOf(c, k.nm));
-      return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + '</span></span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
+      return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, k.nm), p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + '</span></span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
     return "<details" + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + e[2] + ' pts</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + "</details>"; };
   const CAP = 40, lus = '<div class="c" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k">Lineups</div><span class="m xs">best paid first, tap to open</span></div>' + all.slice(0, CAP).map(luHtml).join("") + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
 
   // ---- players against the field
   const ex = {}; rows.forEach((r) => r.es.forEach((e) => { const seen = {}; e[5].forEach((t) => { const k = tok(t); if (k.nm === "LOCKED" || seen[k.nm]) return; seen[k.nm] = 1; const o = ownOf(r.c, k); const z = ex[k.nm] = ex[k.nm] || { n: 0, f: 0, c: r.c, pts: null }; z.n++; if (o) { z.f += o[0]; z.pts = o[1]; } }); }));
   const exL = Object.keys(ex).sort((a, b) => ex[b].n - ex[a].n).slice(0, 12).map((nm) => { const z = ex[nm], p = (z.c.pm || {})[nm] || {}, st = stWord(gameOf(z.c, nm)), mine = 100 * z.n / n, field = z.f / z.n;
-    return '<div class="row"><div class="r"><span style="font-weight:600">' + esc(nm) + '</span><span class="s" style="font-weight:700">' + (z.pts != null ? z.pts + " pts" : "") + '</span></div><div class="r m s"><span>' + [p.pos, p.team].filter(Boolean).map(esc).join(" · ") + " · you " + mine.toFixed(0) + "% · field " + field.toFixed(0) + '%</span><span class="' + st[1] + '">' + st[0] + "</span></div></div>"; }).join("");
+    return '<div class="row"><div class="r"><span style="font-weight:600">' + esc(nm) + '</span><span class="s" style="font-weight:700">' + (z.pts != null ? z.pts + " pts" : "") + '</span></div><div class="r m s"><span>' + [jersey(z.c, nm), p.pos, p.team].filter(Boolean).map(esc).join(" · ") + " · you " + mine.toFixed(0) + "% · field " + field.toFixed(0) + '%</span><span class="' + st[1] + '">' + st[0] + "</span></div></div>"; }).join("");
   const players = exL ? '<div class="c" style="padding-bottom:6px"><div class="k">Your players against the field</div><div class="m s" style="margin:2px 0 8px">Where you differ from the room is where your day is decided.</div>' + exL + "</div>" : "";
 
   const open = [...document.querySelectorAll("#out details")].map((d) => d.open), y = window.scrollY;
