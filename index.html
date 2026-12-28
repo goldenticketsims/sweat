@@ -233,6 +233,12 @@ async function load(user, quiet) {
       await needC(c);
       try { const s = await get("s/" + c.id + ".json"); if (s && s.g) c.dg = String(s.g); } catch (e) {}
     }));
+    // the field never includes you: take your own lineups out of each contest's ownership, so in a head to head the field is just the opponent
+    ids.forEach((ci) => { const c = M.contests[ci], es = byC[ci], tot = (c.lines || {}).n || c.size || 0, rest = tot - es.length; if (c._adj || !c.own || rest <= 0) return; c._adj = 1;
+      const cnt = {}; let tr = 0; es.forEach((e) => { tr += e[3] || 0; e[5].forEach((t) => { const k = tok(t); if (k.nm === "LOCKED") return; const key = c.own[k.nm] ? k.nm : c.own[k.sl + " " + k.nm] ? k.sl + " " + k.nm : c.own[(k.sl === "FLEX" ? "UTIL " : "FLEX ") + k.nm] ? (k.sl === "FLEX" ? "UTIL " : "FLEX ") + k.nm : null; if (key) cnt[key] = (cnt[key] || 0) + 1; }); });
+      const own = {}; Object.keys(c.own).forEach((key) => { const v = c.own[key]; if (!v) { own[key] = v; return; } const x = v.slice(); x[0] = Math.round(100 * Math.max(0, v[0] * tot / 100 - (cnt[key] || 0)) / rest * 100) / 100; own[key] = x; });
+      c.own = own; c.mineOut = es.length;
+      if (c.lines && c.lines.avg_trem != null) c.lines = Object.assign({}, c.lines, { avg_trem: Math.max(0, (c.lines.avg_trem * tot - tr) / rest) }); });
     const dgs = [...new Set(ids.map((ci) => M.contests[ci].dg).filter(Boolean))];
     await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
     try { const want = {}; ids.forEach((ci) => { const f = flagship(M.contests[ci]); want[f.id] = f; }); Object.keys(BOXSRC).forEach((k) => { const x = M.contests.find((z) => z && z.id === BOXSRC[k] && !z.dead); if (x) want[x.id] = x; });
@@ -353,7 +359,7 @@ function render(shown, byC) {
       swap +
       (cl ? "<div class='k' style='margin:12px 0 4px'>Captain and flex</div><table class='bx'><thead><tr><th>Player</th><th>Your captain</th><th>Field captain</th><th>Your flex</th></tr></thead><tbody>" + cl + "</tbody></table>" : "") +
       tbl("Over the field", over) + tbl("Under the field", under) + use("Players per lineup by team", team, fteam) + use("Players per lineup by position", pos, fpos) +
-      "<div class='m xs' style='padding-top:8px'>Counts only players DraftKings is showing" + (hid ? ". " + hid + " of your spots in this contest are still hidden" : "") + ".</div></div>"; };
+      "<div class='m xs' style='padding-top:8px'>" + (c.mineOut ? "The field here is everyone else in the contest, without your " + (c.mineOut > 1 ? c.mineOut + " lineups" : "lineup") + ". " : "") + "Counts only players DraftKings is showing" + (hid ? ". " + hid + " of your spots in this contest are still hidden" : "") + ".</div></div>"; };
 
   // ---- contests
   rows.sort((a, b) => (b.cash + b.tix) - (a.cash + a.tix) || b.es.length - a.es.length);
