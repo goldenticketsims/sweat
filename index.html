@@ -274,8 +274,26 @@ function render(shown, byC) {
     const use = (title, a, b) => { const keys = [...new Set(Object.keys(a).concat(Object.keys(b)))].map((k) => ({ k, you: (a[k] || 0) / N, f: b[k] || 0 })).filter((x) => x.you > 0.004 || x.f > 0.04).sort((x, y) => y.f - x.f); return keys.length ? "<div class='k' style='margin:12px 0 4px'>" + title + "</div><table class='bx'><thead><tr><th></th><th>You</th><th>Field</th><th>Gap</th></tr></thead><tbody>" + keys.map((x) => "<tr><td style='font-weight:600'>" + esc(x.k) + "</td><td>" + x.you.toFixed(2) + "</td><td>" + x.f.toFixed(2) + "</td><td class='" + (x.you - x.f >= 0 ? "good" : "bad") + "'>" + (x.you - x.f >= 0 ? "+" : "−") + Math.abs(x.you - x.f).toFixed(2) + "</td></tr>").join("") + "</tbody></table>" : ""; };
     const q = (c.prof || {}).q || {}, mid = (a) => Array.isArray(a) && a.length ? a[Math.floor(a.length / 2)] : null, fs = mid(q.sal), fo = mid(q.own);
     const cl = Object.keys(cpt).sort((a, b) => cpt[b] - cpt[a]).map((nm) => "<tr><td style='font-weight:600'>" + esc(nm) + "</td><td>" + (100 * cpt[nm] / N).toFixed(0) + "%</td><td>" + (fcpt[nm] != null ? (+fcpt[nm]).toFixed(0) + "%" : "") + "</td><td>" + (100 * ((mine[nm] || 0) - cpt[nm]) / N).toFixed(0) + "%</td></tr>").join("");
+    // ---- late swap room: spots, salary and playing time still open, you against the field. The field's side comes from published ownership: every shown player adds to it, so what is missing is still hidden.
+    let swap = "";
+    if (!c.fin && c.gt !== "showdown" && N) { const CAP = 50000, slots = es[0][5].length, open = {}; let used = 0, tr = 0;
+      es.forEach((e) => { tr += e[3] || 0; e[5].forEach((t) => { const k = tok(t); if (k.nm === "LOCKED") open[k.sl] = (open[k.sl] || 0) + 1; else used += +(salOf(c, k) || 0); }); });
+      const myOpen = hid / N, myLeft = CAP - used / N; let fShown = 0, fUsed = 0;
+      Object.keys(fown).forEach((nm) => { fShown += fown[nm] / 100; fUsed += fown[nm] / 100 * +((c.sal || {})[nm] || 0); });
+      const fOpen = Math.max(0, slots - fShown), fLeft = CAP - fUsed, ft = (c.lines || {}).avg_trem, mt = tr / N;
+      if (myOpen > 0.01 || fOpen > 0.05) { const per = (l, o) => o > 0.05 ? "$" + Math.round(l / o).toLocaleString() : "", dl = (d, unit, dec) => Math.abs(d) < (unit === "$" ? 50 : dec ? 0.05 : 0.5) ? "<span class='m'>level</span>" : "<span class='" + (d > 0 ? "good" : "bad") + "' style='font-weight:700'>" + (d > 0 ? "+" : "−") + (unit === "$" ? "$" + Math.round(Math.abs(d)).toLocaleString() : Math.abs(d).toFixed(dec)) + "</span>";
+        const row = (lab, y, f, d) => "<tr><td style='font-weight:600'>" + lab + "</td><td>" + y + "</td><td>" + f + "</td><td>" + d + "</td></tr>";
+        const po = myOpen > 0.05 && fOpen > 0.05 ? myLeft / myOpen - fLeft / fOpen : null;
+        const ol = Object.keys(open).sort((x, y) => open[y] - open[x]).map((k) => esc(k) + " " + (N > 1 ? (open[k] / N).toFixed(1) : open[k])).join(" · ");
+        swap = "<div class='k' style='margin:12px 0 4px'>Still open to swap</div><table class='bx'><thead><tr><th></th><th>You</th><th>Field</th><th>Gap</th></tr></thead><tbody>" +
+          row("Spots open", myOpen.toFixed(N > 1 ? 1 : 0) + " of " + slots, fOpen.toFixed(1), dl(myOpen - fOpen, "", 1)) +
+          row("Salary left", "$" + Math.round(myLeft).toLocaleString(), "$" + Math.round(fLeft).toLocaleString(), dl(myLeft - fLeft, "$", 0)) +
+          row("Salary per open spot", per(myLeft, myOpen), per(fLeft, fOpen), po == null ? "" : dl(po, "$", 0)) +
+          (ft != null ? row("Player minutes left", mt.toFixed(0), (+ft).toFixed(0), dl(mt - ft, "", 0)) : "") +
+          "</tbody></table><div class='m xs' style='padding-top:4px'>" + (ol ? "Your open spots" + (N > 1 ? " per lineup" : "") + ": " + ol + ". " : "") + "Averages per lineup. A spot is open until that player's game starts.</div>"; } }
     return "<div style='padding:4px 0 10px'>" +
       "<div class='tiles'><div class='tile'><span class='k' style='font-size:10px'>Price per player</span><b>" + (salN ? "$" + Math.round(salSum / salN).toLocaleString() : "") + "</b><span class='m xs'>" + (fs != null ? "field middle $" + Math.round(fs).toLocaleString() : "you, shown players") + "</span></div><div class='tile'><span class='k' style='font-size:10px'>Ownership per player</span><b>" + (ownN ? (ownSum / ownN).toFixed(0) + "%" : "") + "</b><span class='m xs'>" + (fo != null ? "field middle " + (+fo).toFixed(0) + "%" : "you, shown players") + "</span></div></div>" +
+      swap +
       (cl ? "<div class='k' style='margin:12px 0 4px'>Captain and flex</div><table class='bx'><thead><tr><th>Player</th><th>Your captain</th><th>Field captain</th><th>Your flex</th></tr></thead><tbody>" + cl + "</tbody></table>" : "") +
       tbl("Over the field", over) + tbl("Under the field", under) + use("Players per lineup by team", team, fteam) + use("Players per lineup by position", pos, fpos) +
       "<div class='m xs' style='padding-top:8px'>Counts only players DraftKings is showing" + (hid ? ". " + hid + " of your spots in this contest are still hidden" : "") + ".</div></div>"; };
