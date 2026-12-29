@@ -326,20 +326,19 @@ function render(shown, byC) {
     '<div class="tile"><span class="k" style="font-size:10px">Cash now</span><b>' + money(cash) + '</b><span class="m xs">before tickets</span></div></div>' +
     '<div class="m xs" style="margin-top:10px">This is today\'s standings paid out as they are. A projected finish and your chance to end the day up are being tested and are not shown yet.</div></div>';
 
-  // ---- what you need: dollars per 5 more points, summed over contests
-  const sw = {}, info = {};
-  rows.forEach((r) => { const s = swingOf(r.c, r.es); Object.keys(s).forEach((nm) => { sw[nm] = (sw[nm] || 0) + s[nm]; if (!info[nm] || (r.c.size || 0) > (info[nm].size || 0)) info[nm] = r.c; }); });
-  const held = {}; rows.forEach((r) => r.es.forEach((e) => { const seen = {}; e[5].forEach((t) => { const k = tok(t); if (k.nm !== "LOCKED" && !seen[k.nm]) { seen[k.nm] = 1; held[k.nm] = (held[k.nm] || 0) + 1; } }); }));
-  const live = Object.keys(sw).filter((nm) => { const gi = gameOf(info[nm], nm); return Math.abs(sw[nm]) >= 0.005 && (!gi || gi.state !== "post"); });
-  const needRow = (nm, tag, cls) => { const c = info[nm], p = (c.pm || {})[nm] || {}, k = { sl: "", nm }, o = ownOf(c, k) || (c.own || {})["UTIL " + nm], sal = (c.sal || {})[nm] || (c.sal || {})["FLEX " + nm], gi = gameOf(c, nm), st = stWord(gi);
-    return '<div class="row"><div class="r"><span class="k ' + cls + '">' + tag + '</span><span class="' + cls + '" style="font-weight:700">' + signed(sw[nm]) + ' per 5 points</span></div>' +
-      '<div style="font-size:16px;font-weight:600">' + esc(nm) + '</div><div class="m s">' + [jersey(c, nm), p.pos, p.team, sal ? "$" + Number(sal).toLocaleString() : ""].filter(Boolean).map(esc).join(" · ") + "</div>" +
-      '<div class="m s">' + (o ? o[1] + " points so far. " : "") + (st[0] ? st[0] + ". " : "") + "In " + (held[nm] || 0) + " of your " + n + " lineups" + (o ? ", field " + o[0] + "%" : "") + ".</div></div>"; };
-  const earlyN = rows.filter((r) => r.c._early).length;
-  const forL = live.filter((x) => sw[x] > 0).sort((a, b) => sw[b] - sw[a]).slice(0, 4), agL = live.filter((x) => sw[x] < 0).sort((a, b) => sw[a] - sw[b]).slice(0, 3);
-  const need = '<div class="c sec" id="s-need" style="padding-bottom:4px"><div class="k ttl">What you need</div><div class="m s" style="margin:2px 0 10px">What 5 more points from a player is worth to you, at the current standings. A guide, not a prediction.</div>' +
-    (earlyN && !forL.length && !agL.length ? '<div class="row m">Too early for dollar figures. With a lot of game left, 5 points right now can jump a lineup far up a big contest and show a number that will not hold. Dollar figures appear for the last quarter of each contest. Until then, Your players against the field below shows who you need.</div>' : forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
-    (earlyN && (forL.length || agL.length) ? '<div class="row m s">' + earlyN + " of your " + rows.length + " contests are left out for now for now. Dollar figures only count a contest in its last quarter.</div>" : "") +
+  // ---- who to root for: no dollar figures. You want the players you hold more of than everyone else to score, and the ones the field holds more of to stay quiet.
+  // Your share is across all your lineups; the field's share is each contest's ownership (without you), weighted by how many lineups you have there.
+  const rf = {}; rows.forEach((r) => { const c = r.c, w = r.es.length, fown = {};
+    Object.keys(c.own || {}).forEach((key) => { const v = c.own[key]; if (!v) return; const m2 = key.match(/^(CPT|UTIL|FLEX) (.+)$/), nm = m2 ? m2[2] : key; if (nm === "LOCKED") return; fown[nm] = (fown[nm] || 0) + v[0]; });
+    Object.keys(fown).forEach((nm) => { const z = rf[nm] = rf[nm] || { mine: 0, f: 0, c, size: 0 }; z.f += Math.min(100, fown[nm]) * w; if ((c.size || 0) >= z.size) { z.c = c; z.size = c.size || 0; } });
+    r.es.forEach((e) => { const seen = {}; e[5].forEach((t) => { const k2 = tok(t); if (k2.nm === "LOCKED" || seen[k2.nm]) return; seen[k2.nm] = 1; const z = rf[k2.nm] = rf[k2.nm] || { mine: 0, f: 0, c, size: 0 }; z.mine++; }); }); });
+  const rfL = Object.keys(rf).map((nm) => { const z = rf[nm], gi = gameOf(z.c, nm); return { nm, c: z.c, you: 100 * z.mine / n, f: z.f / n, gi, live: !gi || gi.state !== "post" }; }).map((x) => Object.assign(x, { d: x.you - x.f })).filter((x) => x.live);
+  const rootRow = (x, tag, cls) => { const c = x.c, p = (c.pm || {})[x.nm] || {}, o = ownOf(c, { sl: "", nm: x.nm }) || (c.own || {})["UTIL " + x.nm], sal = (c.sal || {})[x.nm] || (c.sal || {})["FLEX " + x.nm], st = stWord(x.gi), stat = statOf(c, x.nm);
+    return '<div class="row"><div class="r"><span class="k ' + cls + '">' + tag + '</span><span class="m s">you ' + x.you.toFixed(0) + "% · field " + x.f.toFixed(0) + "%</span></div>" +
+      '<div style="font-size:16px;font-weight:600">' + esc(x.nm) + '</div><div class="m s">' + [jersey(c, x.nm), p.pos, p.team, sal ? "$" + Number(sal).toLocaleString() : "", o && o[1] != null ? o[1] + " pts" : "", st[0]].filter(Boolean).map(esc).join(" · ") + "</div>" + (stat ? '<div class="xs stl">' + esc(stat) + "</div>" : "") + "</div>"; };
+  const forL = rfL.filter((x) => x.d >= 3).sort((a, b) => b.d - a.d).slice(0, 5), agL = rfL.filter((x) => x.d <= -3).sort((a, b) => a.d - b.d).slice(0, 4);
+  const need = '<div class="c sec" id="s-need" style="padding-bottom:4px"><div class="k ttl">Who to root for</div><div class="m s" style="margin:2px 0 10px">Players still playing that you hold more of than the field, and the ones the field holds more of than you.</div>' +
+    (forL.length || agL.length ? forL.map((x) => rootRow(x, "Root for", "good")).join("") + agL.map((x) => rootRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing to root for yet. This fills in once your players are showing and their games are on.</div>') +
     (hidden ? '<div class="row m s">' + hidden + " of your player spots are still hidden. DraftKings shows a player once his game starts.</div>" : "") + "</div>";
 
   // ---- your share of lineups holding each player
@@ -429,7 +428,7 @@ function render(shown, byC) {
 
   // phone: one column in reading order. desktop: big type, the day and what you need side by side, then full-width sections with room for detail
   const wasOpen = OPENED, scY = window.scrollY;
-  const nav = '<nav class="jump" aria-label="Sections">' + [["s-today", "Today"], ["s-need", "What you need"], games && ["s-games", "Games"], ["s-contests", "Contests"], ["s-lineups", "Lineups"], players && ["s-players", "Players"]].filter(Boolean).map((x) => '<a href="#' + x[0] + '">' + x[1] + "</a>").join("") + "</nav>";
+  const nav = '<nav class="jump" aria-label="Sections">' + [["s-today", "Today"], ["s-need", "Who to root for"], games && ["s-games", "Games"], ["s-contests", "Contests"], ["s-lineups", "Lineups"], players && ["s-players", "Players"]].filter(Boolean).map((x) => '<a href="#' + x[0] + '">' + x[1] + "</a>").join("") + "</nav>";
   $("out").innerHTML = nav + '<div class="lay"><div class="duo">' + hero + need + "</div>" + games + contests + lus + players + "</div>";
   if (wasOpen) { document.querySelectorAll("#out details[data-k]").forEach((d) => { d.open = !!wasOpen[d.dataset.k]; }); window.scrollTo(0, scY); }
   OPENED = OPENED || {}; document.querySelectorAll("#out details[data-k]").forEach((d) => { if (d.open) OPENED[d.dataset.k] = 1; d.addEventListener("toggle", () => { if (d.open) OPENED[d.dataset.k] = 1; else delete OPENED[d.dataset.k]; }); });
