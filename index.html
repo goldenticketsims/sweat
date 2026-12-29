@@ -288,6 +288,13 @@ function stamp() {
   const ts = Object.values(SCT), good = ts.filter((v) => v > 1e9 && v * 1000 <= Date.now() + 120000), unknown = !ts.length || good.length < ts.length;
   const builtMin = Math.max(0, Math.round((Date.now() - Date.parse(META.built)) / 60000));
   const min = good.length ? Math.max(0, Math.round((Date.now() - 1000 * Math.min.apply(null, good)) / 60000)) : builtMin;
+  // no scoring file behind anything shown: say how old the standings are, or just when the page was built if nothing of yours is in progress
+  if (!ts.length) {
+    const at = (LASTR ? Object.keys(LASTR[1]).map((i) => META.contests[i]).filter((c) => c && !c.fin) : []).map((c) => Date.parse(c.at)).filter((t) => t > 0);
+    const age = at.length ? Math.max(0, Math.round((Date.now() - Math.min.apply(null, at)) / 60000)) : builtMin, ago = age < 1 ? "just now" : age + " min ago";
+    el.className = "chip " + (at.length && age > 10 ? "old" : ""); el.textContent = (at.length ? "Standings from " : "Page built ") + ago;
+    const w0 = $("stale"); if (w0) w0.style.display = "none"; return;
+  }
   el.className = "chip " + (unknown ? "old" : min <= 10 ? "live" : "old");
   el.innerHTML = '<span class="dot" aria-hidden="true"></span>' + (unknown && !good.length ? "Score age unknown · page built " + (builtMin < 1 ? "just now" : builtMin + " min ago") : "Scores " + (min < 1 ? "just updated" : min + " min old") + (unknown ? " · one slate's age unknown" : ""));
   // say it plainly when scores have fallen behind during live games
