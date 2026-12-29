@@ -239,6 +239,8 @@ function freshen(c) { const f = FRESH[c.sport]; if (!f || !c.own || c._fr === f.
 function freshPts(c, e) { const f = FRESH[c.sport]; if (!f || (c.st && f.v < c.st)) return null; let t = 0; for (const tk of e[5]) { const k = tok(tk); if (k.nm === "LOCKED") continue; if (!(k.nm in f.p) || f.p[k.nm] == null) return null; t += f.p[k.nm] * (k.sl === "CPT" ? 1.5 : 1); } return Math.round(t * 100) / 100; }
 try { SPORTF = localStorage.getItem("gtSweatSport") || ""; } catch (e) {}
 async function needC(c) { if (c._c) return; try { const d = await get("c/" + c.id + ".json"); Object.assign(c, { own: d.own, pay: d.pay, sal: d.sal, pm: d.pm, gc: d.gc, sw: d.sw, ties: d.ties, _c: 1 }); } catch (e) { c._c = 0; } }
+// a contest published with no entry fee or lock time that hasn't changed in 6 hours is a leftover, not part of today
+const stranded = (c) => c.fee == null && !c.lock && Date.now() - Date.parse(c.at) > 6 * 3600e3;
 const slateOf = (c) => META.contests.filter((x) => x && !x.dead && x.sport === c.sport && x.slate === c.slate);
 function flagship(c) { const L = slateOf(c).filter((x) => x.gt !== "showdown"); const f = L.filter((x) => x.group === "flagship"), pick = (a) => a.slice().sort((x, y) => (y.size || 0) - (x.size || 0))[0]; return pick(f) || pick(L.filter((x) => x.main)) || pick(L) || c; }
 
@@ -251,7 +253,7 @@ async function load(user, quiet) {
     let only = null; try { const j = await get("sweat.json"); if (j && Array.isArray(j.ids) && j.ids.length) only = new Set(j.ids.map(String)); } catch (e) {} M.contests.forEach((c) => { if (c && !c.name) c.name = (SPORT[c.sport] || "") + " contest, " + (c.size || 0).toLocaleString() + " entries"; });
     const sh = await get("u/" + bucket(user) + ".json"), row = sh.u[user];
     const byC = {};
-    if (row) row[1].forEach((e) => { const c = M.contests[e[0]]; if (c && !c.dead && (!only || only.has(String(c.id)))) (byC[e[0]] = byC[e[0]] || []).push(e); });
+    if (row) row[1].forEach((e) => { const c = M.contests[e[0]]; if (c && !c.dead && !stranded(c) && (!only || only.has(String(c.id)))) (byC[e[0]] = byC[e[0]] || []).push(e); });
     const ids = Object.keys(byC); GAMES = {}; SCT = {}; GP = {};
     await Promise.all(ids.map(async (ci) => {
       const c = M.contests[ci];
