@@ -44,6 +44,10 @@ summary::-webkit-details-marker{display:none}
 select{font:inherit;max-width:100%;min-height:36px;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:0 6px}
 table.bx{width:100%;border-collapse:collapse;font-size:13px}table.bx th{font-size:11px;font-weight:600;color:var(--muted);text-align:right;padding:4px 0 4px 8px}table.bx td{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);white-space:nowrap}table.bx th:first-child,table.bx td:first-child{text-align:left;padding-left:0;white-space:normal}
 .stl{color:var(--text);opacity:.85;white-space:normal}
+.spf{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.spf button{min-height:36px;padding:0 12px;background:none;border:1px solid var(--line);color:var(--text);font-weight:600;font-size:13px}
+.spf button.on{background:var(--gold);border-color:var(--gold);color:var(--ground)}
+.spf .n{font-weight:500;opacity:.75;margin-left:2px}
 .dk{font-weight:600;font-size:13px}
 .tv{font-weight:700;border:1px solid var(--line);border-radius:3px;padding:0 5px}
 form{display:flex;gap:8px;flex-wrap:wrap}
@@ -214,7 +218,8 @@ const statOf = (c, nm) => STATS[c.sport + ":" + normName(nm)] || "";
 const jersey = (c, nm) => { const p = (c.pm || {})[nm]; const r = p && JER[c.sport + ":" + p.team]; const v = r && r[normName(nm)]; return v ? "#" + v : ""; };
 
 // ---- which contest's ownership a box score shows: the flagship by default, any contest on the slate by choice
-let BOXSRC = {}, LASTR = null, OPENED = null;
+let BOXSRC = {}, LASTR = null, OPENED = null, SPORTF = "";
+try { SPORTF = localStorage.getItem("gtSweatSport") || ""; } catch (e) {}
 async function needC(c) { if (c._c) return; try { const d = await get("c/" + c.id + ".json"); Object.assign(c, { own: d.own, pay: d.pay, sal: d.sal, pm: d.pm, gc: d.gc, sw: d.sw, ties: d.ties, _c: 1 }); } catch (e) { c._c = 0; } }
 const slateOf = (c) => META.contests.filter((x) => x && !x.dead && x.sport === c.sport && x.slate === c.slate);
 function flagship(c) { const L = slateOf(c).filter((x) => x.gt !== "showdown"); const f = L.filter((x) => x.group === "flagship"), pick = (a) => a.slice().sort((x, y) => (y.size || 0) - (x.size || 0))[0]; return pick(f) || pick(L.filter((x) => x.main)) || pick(L) || c; }
@@ -261,11 +266,17 @@ function stamp() {
 
 function render(shown, byC) {
   LASTR = [shown, byC];
+  // sport switch: all sports together, or one at a time
+  const sportsIn = [...new Set(Object.keys(byC).map((i) => META.contests[i].sport))]; if (SPORTF && !sportsIn.includes(SPORTF)) SPORTF = "";
+  if (SPORTF) { const f = {}; Object.keys(byC).forEach((i) => { if (META.contests[i].sport === SPORTF) f[i] = byC[i]; }); byC = f; }
   const ids = Object.keys(byC);
   $("who").innerHTML = '<div class="top"><div><span style="font-weight:600">' + esc(shown) + '</span> <span class="m">· ' + ids.reduce((a, i) => a + byC[i].length, 0) + " lineups in " + ids.length + ' contests</span></div><button class="link" id="chg" type="button">Change</button></div>';
   $("chg").onclick = () => { try { localStorage.removeItem("gtSweatUser"); } catch (e) {} USER = ""; OPENED = null; ask(); };
   if (!ids.length) { $("out").innerHTML = '<div class="c">No live contests found for <b>' + esc(shown) + "</b>. Check the spelling of your DraftKings username. Contests show up here a few minutes after they lock.</div>"; return; }
   $("who").insertAdjacentHTML("beforeend", '<div class="m xs">Contests appear a few minutes after lock. A very large contest can take longer to show.</div>');
+  if (sportsIn.length > 1) { const SHORT = { cfb: "CFB", cbb: "CBB", nfl: "NFL", nba: "NBA", nhl: "NHL", soc: "Soccer", mma: "MMA", f1: "F1", ten: "Tennis" }, nOf = (sp) => Object.keys(LASTR[1]).filter((i) => !sp || META.contests[i].sport === sp).reduce((a, i) => a + LASTR[1][i].length, 0);
+    $("who").insertAdjacentHTML("beforeend", '<div class="spf" role="group" aria-label="Sport">' + [""].concat(sportsIn.sort()).map((sp) => '<button type="button" data-sp="' + esc(sp) + '" aria-pressed="' + (SPORTF === sp) + '" class="' + (SPORTF === sp ? "on" : "") + '">' + (sp ? esc(SHORT[sp] || sp.toUpperCase()) : "All sports") + ' <span class="n">' + nOf(sp) + "</span></button>").join("") + "</div>");
+    document.querySelectorAll(".spf button").forEach((b) => { b.onclick = () => { SPORTF = b.dataset.sp; try { localStorage.setItem("gtSweatSport", SPORTF); } catch (e) {} render(LASTR[0], LASTR[1]); }; }); }
 
   // ---- totals
   let fees = 0, feeUnknown = 0, cash = 0, tix = 0, tixN = 0, inMoney = 0, n = 0, hidden = 0, left = 0, slots = 0;
