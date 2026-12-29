@@ -87,6 +87,7 @@ table.bx{font-size:14.5px}table.bx th{font-size:12px;padding:5px 0 5px 14px}tabl
     <img class="logo" src="logo.jpg" alt="Golden Ticket Sweat">
     <span id="stamp" class="chip">Not loaded</span>
   </div>
+  <div id="stale" class="note" role="status" style="display:none;border-color:var(--bad);color:var(--bad);font-weight:600"></div>
   <div id="who"></div>
   <div id="out"></div>
   <div class="m xs" style="text-align:center">Golden Ticket Sims. Scores and standings come from the public contest pages and can run a few minutes behind.</div>
@@ -260,8 +261,11 @@ async function load(user, quiet) {
 function stamp() {
   const el = $("stamp"); if (!META) { el.textContent = "Not loaded"; el.className = "chip"; return; }
   const min = Math.max(0, Math.round((Date.now() - Date.parse(META.built)) / 60000));
-  el.className = "chip " + (min <= 12 ? "live" : "old");
-  el.innerHTML = '<span class="dot" aria-hidden="true"></span>Updated ' + (min < 1 ? "just now" : min + " min ago");
+  el.className = "chip " + (min <= 10 ? "live" : "old");
+  el.innerHTML = '<span class="dot" aria-hidden="true"></span>Scores ' + (min < 1 ? "just updated" : min + " min old");
+  // say it plainly when scores have fallen behind during live games
+  const liveNow = Object.keys(GAMES).some((k) => GAMES[k] && GAMES[k].state === "in") || Object.keys(XG).some((k) => XG[k].state === "in"), w = $("stale");
+  if (w) { const late = min > 10 && liveNow && min < 600; w.style.display = late ? "" : "none"; if (late) w.textContent = "Scores on this page are " + min + " minutes old. The scores feed has fallen behind; the page will catch up by itself when it resumes."; }
 }
 
 function render(shown, byC) {
