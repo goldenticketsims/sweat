@@ -246,10 +246,12 @@ async function load(user, quiet) {
   if (BUSY) return; BUSY = true;
   try {
     if (!quiet) $("out").innerHTML = '<div class="c m">Looking up ' + esc(user) + "…</div>";
-    const M = await get("meta.json"); META = M; M.contests.forEach((c) => { if (c && !c.name) c.name = (SPORT[c.sport] || "") + " contest, " + (c.size || 0).toLocaleString() + " entries"; });
+    const M = await get("meta.json"); META = M;
+    // sweat.json, when published, lists the contest ids this page shows ({"ids": [...]}). No file, or an empty list, shows every contest.
+    let only = null; try { const j = await get("sweat.json"); if (j && Array.isArray(j.ids) && j.ids.length) only = new Set(j.ids.map(String)); } catch (e) {} M.contests.forEach((c) => { if (c && !c.name) c.name = (SPORT[c.sport] || "") + " contest, " + (c.size || 0).toLocaleString() + " entries"; });
     const sh = await get("u/" + bucket(user) + ".json"), row = sh.u[user];
     const byC = {};
-    if (row) row[1].forEach((e) => { const c = M.contests[e[0]]; if (c && !c.dead) (byC[e[0]] = byC[e[0]] || []).push(e); });
+    if (row) row[1].forEach((e) => { const c = M.contests[e[0]]; if (c && !c.dead && (!only || only.has(String(c.id)))) (byC[e[0]] = byC[e[0]] || []).push(e); });
     const ids = Object.keys(byC); GAMES = {}; SCT = {}; GP = {};
     await Promise.all(ids.map(async (ci) => {
       const c = M.contests[ci];
