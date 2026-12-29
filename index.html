@@ -109,7 +109,7 @@ const money = (x) => "$" + Number(x).toLocaleString(undefined, { minimumFraction
 const signed = (x) => (x < 0 ? "−" : "+") + money(Math.abs(x));
 const ord = (n) => { const s = ["th", "st", "nd", "rd"], v = n % 100; return n.toLocaleString() + (s[(v - 20) % 10] || s[v] || s[0]); };
 const SPORT = { cbb: "College basketball", nfl: "NFL", soc: "Soccer", nba: "NBA", nhl: "NHL", cfb: "College football", mma: "MMA", f1: "Formula 1", ten: "Tennis" };
-let META = null, USER = "", BUSY = false, GAMES = {}, SCT = {};
+let META = null, USER = "", BUSY = false, GAMES = {}, SCT = {}, GP = {};
 
 // DraftKings splits ties: k entries at one rank share the prizes of places rank..rank+k-1. idx 2 = cash, 3 = ticket face value.
 function payFor(c, rank, idx) {
@@ -228,7 +228,10 @@ const statOf = (c, nm) => STATS[c.sport + ":" + normName(nm)] || "";
 const jersey = (c, nm) => { const p = (c.pm || {})[nm]; const r = p && JER[c.sport + ":" + p.team]; const v = r && r[normName(nm)]; return v ? "#" + v : ""; };
 
 // ---- which contest's ownership a box score shows: the flagship by default, any contest on the slate by choice
-let BOXSRC = {}, LASTR = null, OPENED = null, SPORTF = "";
+let BOXSRC = {}, LASTR = null, OPENED = null, SPORTF = "", FRESH = {};
+// newest known points for a player: from the slate scoring file when it is at least as new as the contest standings, else the standings' own
+function freshen(c) { const f = FRESH[c.sport]; if (!f || !c.own || c._fr === f.v || (c.st && f.v < c.st)) return; c._fr = f.v; Object.keys(c.own).forEach((key) => { const v = c.own[key]; if (!v) return; const m2 = key.match(/^(CPT|UTIL|FLEX) (.+)$/), nm = m2 ? m2[2] : key; if (nm in f.p && f.p[nm] != null) v[1] = f.p[nm]; }); }
+function freshPts(c, e) { const f = FRESH[c.sport]; if (!f || (c.st && f.v < c.st)) return null; let t = 0; for (const tk of e[5]) { const k = tok(tk); if (k.nm === "LOCKED") continue; if (!(k.nm in f.p) || f.p[k.nm] == null) return null; t += f.p[k.nm] * (k.sl === "CPT" ? 1.5 : 1); } return Math.round(t * 100) / 100; }
 try { SPORTF = localStorage.getItem("gtSweatSport") || ""; } catch (e) {}
 async function needC(c) { if (c._c) return; try { const d = await get("c/" + c.id + ".json"); Object.assign(c, { own: d.own, pay: d.pay, sal: d.sal, pm: d.pm, gc: d.gc, sw: d.sw, ties: d.ties, _c: 1 }); } catch (e) { c._c = 0; } }
 const slateOf = (c) => META.contests.filter((x) => x && !x.dead && x.sport === c.sport && x.slate === c.slate);
@@ -242,11 +245,11 @@ async function load(user, quiet) {
     const sh = await get("u/" + bucket(user) + ".json"), row = sh.u[user];
     const byC = {};
     if (row) row[1].forEach((e) => { const c = M.contests[e[0]]; if (c && !c.dead) (byC[e[0]] = byC[e[0]] || []).push(e); });
-    const ids = Object.keys(byC); GAMES = {}; SCT = {};
+    const ids = Object.keys(byC); GAMES = {}; SCT = {}; GP = {};
     await Promise.all(ids.map(async (ci) => {
       const c = M.contests[ci];
       await needC(c);
-      try { const s = await get("s/" + c.id + ".json"); if (s && s.g) c.dg = String(s.g); } catch (e) {}
+      try { const s = await get("s/" + c.id + ".json"); if (s && s.g) { c.dg = String(s.g); c.st = +s.t || +s.v || 0; } } catch (e) {}
     }));
     // the field never includes you: take your own lineups out of each contest's ownership, so in a head to head the field is just the opponent
     ids.forEach((ci) => { const c = M.contests[ci], es = byC[ci], tot = (c.lines || {}).n || c.size || 0, rest = tot - es.length; if (c._adj || !c.own || rest <= 0) return; c._adj = 1;
@@ -255,7 +258,10 @@ async function load(user, quiet) {
       c.own = own; c.mineOut = es.length;
       if (c.lines && c.lines.avg_trem != null) c.lines = Object.assign({}, c.lines, { avg_trem: Math.max(0, (c.lines.avg_trem * tot - tr) / rest) }); });
     const dgs = [...new Set(ids.map((ci) => M.contests[ci].dg).filter(Boolean))];
-    await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); if (ids.some((ci) => M.contests[ci].dg === g && !M.contests[ci].fin)) SCT[g] = +j.v || 0; const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
+    await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); if (ids.some((ci) => M.contests[ci].dg === g && !M.contests[ci].fin)) SCT[g] = +j.v || 0; GP[g] = { v: +j.v || 0, p: j.p || {} }; const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
+    // player points: when a slate's scoring file is newer than a contest's standings, use its points (same real players, by name, within a sport)
+    try { const bySport = {}; ids.forEach((ci) => { const c = M.contests[ci], g = GP[c.dg]; if (!g || !(g.v > 1e9)) return; const b = bySport[c.sport] = bySport[c.sport] || { v: 0, p: {} }; Object.keys(g.p).forEach((nm) => { if (!(nm in b.p) || g.v >= b.v) b.p[nm] = g.p[nm]; }); b.v = Math.max(b.v, g.v); });
+      FRESH = bySport; } catch (e) { FRESH = {}; }
     try { const want = {}; ids.forEach((ci) => { const f = flagship(M.contests[ci]); want[f.id] = f; }); Object.keys(BOXSRC).forEach((k) => { const x = M.contests.find((z) => z && z.id === BOXSRC[k] && !z.dead); if (x) want[x.id] = x; });
       await Promise.all(Object.values(want).map(needC)); } catch (e) {}
     try { const sports = [...new Set(ids.map((ci) => M.contests[ci].sport))], tm = {};
@@ -294,6 +300,7 @@ function render(shown, byC) {
     $("who").insertAdjacentHTML("beforeend", '<div class="spf" role="group" aria-label="Sport">' + [""].concat(sportsIn.sort()).map((sp) => '<button type="button" data-sp="' + esc(sp) + '" aria-pressed="' + (SPORTF === sp) + '" class="' + (SPORTF === sp ? "on" : "") + '">' + (sp ? esc(SHORT[sp] || sp.toUpperCase()) : "All sports") + ' <span class="n">' + nOf(sp) + "</span></button>").join("") + "</div>");
     document.querySelectorAll(".spf button").forEach((b) => { b.onclick = () => { SPORTF = b.dataset.sp; try { localStorage.setItem("gtSweatSport", SPORTF); } catch (e) {} render(LASTR[0], LASTR[1]); }; }); }
 
+  META.contests.forEach((c) => { if (c && c.own) freshen(c); });
   // ---- totals
   let fees = 0, feeUnknown = 0, cash = 0, tix = 0, tixN = 0, inMoney = 0, n = 0, hidden = 0, left = 0, slots = 0;
   const rows = ids.map((ci) => {
@@ -404,11 +411,11 @@ function render(shown, byC) {
   // ---- lineups
   const all = []; rows.forEach((r) => r.es.forEach((e) => all.push({ c: r.c, e, v: payFor(r.c, e[1], 2) + payFor(r.c, e[1], 3) })));
   all.sort((a, b) => b.v - a.v || a.e[1] / (a.c.size || 1) - b.e[1] / (b.c.size || 1));
-  const luHtml = (x, i) => { const c = x.c, e = x.e; let hid = 0;
+  const luHtml = (x, i) => { const c = x.c, e = x.e, fp = freshPts(c, e); let hid = 0;
     const pls = e[5].map((t) => { const k = tok(t); if (k.nm === "LOCKED") { hid++; return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm m">Hidden until his game starts</span></div>'; }
       const p = (c.pm || {})[k.nm] || {}, o = ownOf(c, k), sal = salOf(c, k), st = stWord(gameOf(c, k.nm));
       return '<div class="pl"><span class="sl">' + esc(k.sl) + '</span><span class="nm"><span style="font-weight:600;display:block">' + esc(k.nm) + '</span><span class="m xs" style="display:block">' + [jersey(c, k.nm), p.team, sal ? "$" + Number(sal).toLocaleString() : "", o ? "field " + o[0] + "%" : ""].filter(Boolean).map(esc).join(" · ") + "</span>" + (statOf(c, k.nm) ? '<span class="xs stl" style="display:block">' + esc(statOf(c, k.nm)) + "</span>" : "") + '</span><span class="st ' + st[1] + ' xs">' + st[0] + '</span><span class="pt">' + (o && o[1] != null ? (k.sl === "CPT" ? (1.5 * o[1]).toFixed(1) : o[1]) : "") + "</span></div>"; }).join("");
-    return '<details data-k="l:' + c.id + ":" + e[5].join(".") + '"' + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + e[2] + ' pts</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + (/^\d+$/.test(String(c.id)) ? '<div style="padding:8px 0"><a class="dk" href="https://www.draftkings.com/contest/gamecenter/' + c.id + '" target="_blank" rel="noopener">Open this contest on DraftKings</a></div>' : "") + "</details>"; };
+    return '<details data-k="l:' + c.id + ":" + e[5].join(".") + '"' + (i === 0 ? " open" : "") + '><summary><div class="r"><span style="font-size:15px;font-weight:600">' + ord(e[1]) + " · " + (fp != null ? fp : e[2]) + " pts" + (fp != null && Math.abs(fp - e[2]) >= 0.05 ? ' <span class="m xs" style="font-weight:500">(' + e[2] + " when ranked)</span>" : "") + '</span><span style="font-weight:700" class="' + (x.v > 0 ? "good" : "m") + '">' + (x.v > 0 ? money(x.v) : "$0") + '</span></div><div class="m s">' + esc(c.name) + (hid ? " · " + hid + " hidden" : "") + (e[4] > 1 ? " · same lineup as " + (e[4] - 1) + " other" + (e[4] > 2 ? "s" : "") : "") + "</div></summary>" + pls + (/^\d+$/.test(String(c.id)) ? '<div style="padding:8px 0"><a class="dk" href="https://www.draftkings.com/contest/gamecenter/' + c.id + '" target="_blank" rel="noopener">Open this contest on DraftKings</a></div>' : "") + "</details>"; };
   const CAP = 40, lus = '<div class="c sec" id="s-lineups" style="padding-top:8px;padding-bottom:6px"><div class="r" style="padding:8px 0"><div class="k ttl">Lineups</div><span class="m xs">best paid first, tap to open</span></div><div class="lus">' + all.slice(0, CAP).map(luHtml).join("") + "</div>" + (all.length > CAP ? '<div class="row m s">Showing the top ' + CAP + " of " + all.length + " lineups.</div>" : "") + "</div>";
 
   // ---- players against the field
