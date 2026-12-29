@@ -109,7 +109,7 @@ const money = (x) => "$" + Number(x).toLocaleString(undefined, { minimumFraction
 const signed = (x) => (x < 0 ? "−" : "+") + money(Math.abs(x));
 const ord = (n) => { const s = ["th", "st", "nd", "rd"], v = n % 100; return n.toLocaleString() + (s[(v - 20) % 10] || s[v] || s[0]); };
 const SPORT = { cbb: "College basketball", nfl: "NFL", soc: "Soccer", nba: "NBA", nhl: "NHL", cfb: "College football", mma: "MMA", f1: "Formula 1", ten: "Tennis" };
-let META = null, USER = "", BUSY = false, GAMES = {};
+let META = null, USER = "", BUSY = false, GAMES = {}, SCT = {};
 
 // DraftKings splits ties: k entries at one rank share the prizes of places rank..rank+k-1. idx 2 = cash, 3 = ticket face value.
 function payFor(c, rank, idx) {
@@ -242,7 +242,7 @@ async function load(user, quiet) {
     const sh = await get("u/" + bucket(user) + ".json"), row = sh.u[user];
     const byC = {};
     if (row) row[1].forEach((e) => { const c = M.contests[e[0]]; if (c && !c.dead) (byC[e[0]] = byC[e[0]] || []).push(e); });
-    const ids = Object.keys(byC); GAMES = {};
+    const ids = Object.keys(byC); GAMES = {}; SCT = {};
     await Promise.all(ids.map(async (ci) => {
       const c = M.contests[ci];
       await needC(c);
@@ -255,7 +255,7 @@ async function load(user, quiet) {
       c.own = own; c.mineOut = es.length;
       if (c.lines && c.lines.avg_trem != null) c.lines = Object.assign({}, c.lines, { avg_trem: Math.max(0, (c.lines.avg_trem * tot - tr) / rest) }); });
     const dgs = [...new Set(ids.map((ci) => M.contests[ci].dg).filter(Boolean))];
-    await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
+    await Promise.all(dgs.map(async (g) => { try { const j = await get("g/" + g + ".json"); if (ids.some((ci) => M.contests[ci].dg === g && !M.contests[ci].fin)) SCT[g] = +j.v || 0; const gm = j.gm && (j.gm.games || j.gm); (gm || []).forEach((x) => { GAMES[x.away + "@" + x.home] = x; }); } catch (e) {} }));
     try { const want = {}; ids.forEach((ci) => { const f = flagship(M.contests[ci]); want[f.id] = f; }); Object.keys(BOXSRC).forEach((k) => { const x = M.contests.find((z) => z && z.id === BOXSRC[k] && !z.dead); if (x) want[x.id] = x; });
       await Promise.all(Object.values(want).map(needC)); } catch (e) {}
     try { const sports = [...new Set(ids.map((ci) => M.contests[ci].sport))], tm = {};
@@ -269,12 +269,15 @@ async function load(user, quiet) {
 
 function stamp() {
   const el = $("stamp"); if (!META) { el.textContent = "Not loaded"; el.className = "chip"; return; }
-  const min = Math.max(0, Math.round((Date.now() - Date.parse(META.built)) / 60000));
-  el.className = "chip " + (min <= 10 ? "live" : "old");
-  el.innerHTML = '<span class="dot" aria-hidden="true"></span>Scores ' + (min < 1 ? "just updated" : min + " min old");
+  // score age comes from the scoring files' own time (seconds since 1970). A zero or missing time is "age unknown", never fresh.
+  const ts = Object.values(SCT), good = ts.filter((v) => v > 1e9 && v * 1000 <= Date.now() + 120000), unknown = !ts.length || good.length < ts.length;
+  const builtMin = Math.max(0, Math.round((Date.now() - Date.parse(META.built)) / 60000));
+  const min = good.length ? Math.max(0, Math.round((Date.now() - 1000 * Math.min.apply(null, good)) / 60000)) : builtMin;
+  el.className = "chip " + (unknown ? "old" : min <= 10 ? "live" : "old");
+  el.innerHTML = '<span class="dot" aria-hidden="true"></span>' + (unknown && !good.length ? "Score age unknown · page built " + (builtMin < 1 ? "just now" : builtMin + " min ago") : "Scores " + (min < 1 ? "just updated" : min + " min old") + (unknown ? " · one slate's age unknown" : ""));
   // say it plainly when scores have fallen behind during live games
   const liveNow = Object.keys(GAMES).some((k) => GAMES[k] && GAMES[k].state === "in") || Object.keys(XG).some((k) => XG[k].state === "in"), w = $("stale");
-  if (w) { const late = min > 10 && liveNow && min < 600; w.style.display = late ? "" : "none"; if (late) w.textContent = "Scores on this page are " + min + " minutes old. The scores feed has fallen behind; the page will catch up by itself when it resumes."; }
+  if (w) { const late = liveNow && min < 600 && (min > 10 || (unknown && ts.length)); w.style.display = late ? "" : "none"; if (late) w.textContent = unknown && ts.length ? "The latest scores came without a time, so this page can't tell how old they are. Treat them as possibly behind until the next update." : "Scores on this page are " + min + " minutes old. The scores feed has fallen behind; the page will catch up by itself when it resumes."; }
 }
 
 function render(shown, byC) {
