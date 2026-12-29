@@ -318,10 +318,11 @@ function render(shown, byC) {
     return { c, es, cash: cc, tix: ct, tixN: ctn, im };
   });
   const back = cash + tix, net = back - fees, allFinal = rows.every((r) => r.c.fin);
-  const hero = '<div class="c hero" id="s-today" style="border-color:' + (net >= 0 ? "var(--good)" : "var(--line)") + '"><div class="k ttl">' + (allFinal ? "Final result" : "If it ended right now") + '</div>' +
-    '<p class="big ' + (net >= 0 ? "good" : "bad") + '" style="margin-top:10px">' + signed(net) + "</p>" +
-    '<div style="font-size:16px;font-weight:600;margin-top:6px">' + (net >= 0 ? "You are up" : "You are down") + (allFinal ? "" : " as it stands") + "</div>" +
-    '<div class="m">' + money(back) + " back on " + money(fees) + " in play" + (tix > 0 ? ", counting " + money(tix) + " of tickets at face value, with ties split" : "") + (feeUnknown ? ". Entry fee not known for " + feeUnknown + " lineup" + (feeUnknown > 1 ? "s" : "") : "") + ".</div>" +
+  const hero = '<div class="c hero" id="s-today" style="border-color:' + (!feeUnknown && net >= 0 ? "var(--good)" : "var(--line)") + '"><div class="k ttl">' + (allFinal ? "Final result" : "If it ended right now") + '</div>' +
+    // up or down is only claimed when every entry fee is known
+    '<p class="big ' + (feeUnknown ? "" : net >= 0 ? "good" : "bad") + '" style="margin-top:10px">' + (feeUnknown ? money(back) : signed(net)) + "</p>" +
+    '<div style="font-size:16px;font-weight:600;margin-top:6px">' + (feeUnknown ? "Winnings" : net >= 0 ? "You are up" : "You are down") + (allFinal ? "" : " as it stands") + "</div>" +
+    '<div class="m">' + (feeUnknown ? "Entry fee not known for " + feeUnknown + " of " + n + " lineup" + (n > 1 ? "s" : "") + ", so this page can't say whether you are up or down" : money(back) + " back on " + money(fees) + " in play") + (tix > 0 ? ", counting " + money(tix) + " of tickets at face value, with ties split" : "") + ".</div>" +
     '<div class="tiles" style="margin-top:12px"><div class="tile"><span class="k" style="font-size:10px">In the money</span><b>' + inMoney + " of " + n + '</b><span class="m xs">lineups</span></div>' +
     '<div class="tile"><span class="k" style="font-size:10px">Still to play</span><b>' + left.toLocaleString() + '</b><span class="m xs">of ' + slots.toLocaleString() + ' player spots</span></div>' +
     '<div class="tile"><span class="k" style="font-size:10px">Cash now</span><b>' + money(cash) + '</b><span class="m xs">before tickets</span></div></div>' +
