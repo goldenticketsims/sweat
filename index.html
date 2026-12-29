@@ -127,6 +127,10 @@ function swingOf(c, es) {
   // and a 5 point jump would leap past most of the paid places, so the figure means nothing yet
   const L = c.lines || {}, lvl = L.avg_pts != null ? L.avg_pts : L.win_pts != null ? L.win_pts * 0.6 : null;
   if (!c.fin && (lvl == null || lvl < 15)) { c._early = 1; return {}; }
+  // and until three quarters of the contest's games are played: with a lot of game left, 5 points "right now" can leap a lineup to the top
+  // of a big contest and print a huge figure that will not hold, so dollars wait for the closing stretch
+  if (!c.fin) { const gs = (c.gc || []).map((g) => { const x = GAMES[g.away + "@" + g.home], xx = findX(c.sport, g.away + " @ " + g.home), st = xx && xx.state ? xx.state : x ? x.state : null; return st === "post" ? 1 : st === "pre" ? 0 : x && x.share != null ? Math.max(0, Math.min(1, x.share)) : st === "in" ? 0.5 : null; }).filter((v) => v != null);
+    const frac = gs.length ? gs.reduce((a, b) => a + b, 0) / gs.length : null; c._frac = frac; if (frac == null || frac < 0.75) { c._early = 2; return {}; } }
   c._early = 0;
   // the most your lineups could win between them: they cannot all take first, so the best m places paid once each
   const places = []; (c.pay || []).forEach((b) => { for (let p = b[0]; p <= b[1] && places.length < es.length + 5 && p < b[0] + es.length + 5; p++) places.push((b[2] || 0) + (b[3] || 0)); }); places.sort((a, b) => b - a);
@@ -334,8 +338,8 @@ function render(shown, byC) {
   const earlyN = rows.filter((r) => r.c._early).length;
   const forL = live.filter((x) => sw[x] > 0).sort((a, b) => sw[b] - sw[a]).slice(0, 4), agL = live.filter((x) => sw[x] < 0).sort((a, b) => sw[a] - sw[b]).slice(0, 3);
   const need = '<div class="c sec" id="s-need" style="padding-bottom:4px"><div class="k ttl">What you need</div><div class="m s" style="margin:2px 0 10px">What 5 more points from a player is worth to you, at the current standings. A guide, not a prediction.</div>' +
-    (earlyN && !forL.length && !agL.length ? '<div class="row m">Too early to say. This fills in once the average lineup has some points on the board, usually partway through the first game.</div>' : forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
-    (earlyN && (forL.length || agL.length) ? '<div class="row m s">' + earlyN + " of your " + rows.length + " contests are left out for now because their games have barely started and the standings there are mostly ties.</div>" : "") +
+    (earlyN && !forL.length && !agL.length ? '<div class="row m">Too early for dollar figures. With a lot of game left, 5 points right now can jump a lineup far up a big contest and show a number that will not hold. Dollar figures appear for the last quarter of each contest. Until then, Your players against the field below shows who you need.</div>' : forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
+    (earlyN && (forL.length || agL.length) ? '<div class="row m s">' + earlyN + " of your " + rows.length + " contests are left out for now for now. Dollar figures only count a contest in its last quarter.</div>" : "") +
     (hidden ? '<div class="row m s">' + hidden + " of your player spots are still hidden. DraftKings shows a player once his game starts.</div>" : "") + "</div>";
 
   // ---- your share of lineups holding each player
