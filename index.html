@@ -123,9 +123,18 @@ const tok = (t) => { const tk = META.tok[t], sl = tk.split(" ")[0]; return { sl,
 function payAt(sw, x, shift) { let v = 0; sw.b.forEach((st, i) => { if (x >= st[1] + (shift ? shift[i] : 0) - 1e-9 && st[2] > v) v = st[2]; }); return v; }
 function swingOf(c, es) {
   const sw = c.sw; if (!sw || !sw.b || !sw.p) return {};
+  // too early: until the average lineup in the contest has 15 points (three times the 5 point step), the standings are mostly ties
+  // and a 5 point jump would leap past most of the paid places, so the figure means nothing yet
+  const L = c.lines || {}, lvl = L.avg_pts != null ? L.avg_pts : L.win_pts != null ? L.win_pts * 0.6 : null;
+  if (!c.fin && (lvl == null || lvl < 15)) { c._early = 1; return {}; }
+  c._early = 0;
+  // the most your lineups could win between them: they cannot all take first, so the best m places paid once each
+  const places = []; (c.pay || []).forEach((b) => { for (let p = b[0]; p <= b[1] && places.length < es.length + 5 && p < b[0] + es.length + 5; p++) places.push((b[2] || 0) + (b[3] || 0)); }); places.sort((a, b) => b - a);
+  const topSum = (m) => places.slice(0, m).reduce((a, b) => a + b, 0), nowPay = es.reduce((a, e) => a + payAt(sw, e[2], null), 0);
   const mine = es.map((e) => { const w = {}; e[5].forEach((t) => { const k = tok(t); if (k.nm !== "LOCKED") w[k.nm] = (w[k.nm] || 0) + (k.sl === "CPT" ? 1.5 : 1); }); return { pts: e[2], w }; });
   const out = {};
-  Object.keys(sw.p).forEach((nm) => { const shift = sw.p[nm].map((x) => 5 * x); let d = 0; mine.forEach((m) => { d += payAt(sw, m.pts + 5 * (m.w[nm] || 0), shift) - payAt(sw, m.pts, null); }); out[nm] = d; });
+  Object.keys(sw.p).forEach((nm) => { const shift = sw.p[nm].map((x) => 5 * x); let d = 0; let held = 0; mine.forEach((m) => { if (m.w[nm]) held++; d += payAt(sw, m.pts + 5 * (m.w[nm] || 0), shift) - payAt(sw, m.pts, null); });
+    if (d > 0 && places.length) d = Math.min(d, topSum(Math.max(1, held))); if (d < 0) d = Math.max(d, -nowPay); out[nm] = d; });
   return out;
 }
 function ownOf(c, k) { const o = c.own || {}; const v = o[k.nm] || o[k.sl + " " + k.nm] || o[(k.sl === "FLEX" ? "UTIL " : "FLEX ") + k.nm]; return v || null; }
@@ -312,9 +321,11 @@ function render(shown, byC) {
     return '<div class="row"><div class="r"><span class="k ' + cls + '">' + tag + '</span><span class="' + cls + '" style="font-weight:700">' + signed(sw[nm]) + ' per 5 points</span></div>' +
       '<div style="font-size:16px;font-weight:600">' + esc(nm) + '</div><div class="m s">' + [jersey(c, nm), p.pos, p.team, sal ? "$" + Number(sal).toLocaleString() : ""].filter(Boolean).map(esc).join(" · ") + "</div>" +
       '<div class="m s">' + (o ? o[1] + " points so far. " : "") + (st[0] ? st[0] + ". " : "") + "In " + (held[nm] || 0) + " of your " + n + " lineups" + (o ? ", field " + o[0] + "%" : "") + ".</div></div>"; };
+  const earlyN = rows.filter((r) => r.c._early).length;
   const forL = live.filter((x) => sw[x] > 0).sort((a, b) => sw[b] - sw[a]).slice(0, 4), agL = live.filter((x) => sw[x] < 0).sort((a, b) => sw[a] - sw[b]).slice(0, 3);
   const need = '<div class="c sec" id="s-need" style="padding-bottom:4px"><div class="k ttl">What you need</div><div class="m s" style="margin:2px 0 10px">What 5 more points from a player is worth to you, at the current standings. A guide, not a prediction.</div>' +
-    (forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
+    (earlyN && !forL.length && !agL.length ? '<div class="row m">Too early to say. This fills in once the average lineup has some points on the board, usually partway through the first game.</div>' : forL.length || agL.length ? forL.map((x) => needRow(x, "Root for", "good")).join("") + agL.map((x) => needRow(x, "Root against", "bad")).join("") : '<div class="row m">Nothing moves your money by 5 points right now. This fills in once more players are showing.</div>') +
+    (earlyN && (forL.length || agL.length) ? '<div class="row m s">' + earlyN + " of your " + rows.length + " contests are left out for now because their games have barely started and the standings there are mostly ties.</div>" : "") +
     (hidden ? '<div class="row m s">' + hidden + " of your player spots are still hidden. DraftKings shows a player once his game starts.</div>" : "") + "</div>";
 
   // ---- your share of lineups holding each player
